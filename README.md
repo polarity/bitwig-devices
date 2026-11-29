@@ -59,7 +59,7 @@ The device names below link to the uncompressed builds. For Bitwig 6.1.7 and lat
 
 | Modulator | Type | What it does | Panel |
 | --- | --- | --- | --- |
-| [Gesture Loop](Bitwig-6.1.7/Gesture%20Loop.bwmodulator) | Modulator | Records a macro movement and repeats it as a free-running modulation loop. Captured gestures are cleared when you reopen the project. | [Preview](previews/gesture-loop.png) |
+| [Gesture Loop](Bitwig-6.1.7/Gesture%20Loop.bwmodulator) | Modulator | Records up to 60 seconds of macro movement and repeats it as a free-running modulation loop. The 6.1.7 build recalls recordings with projects and presets. | [Preview](previews/gesture-loop.png) |
 | [Key Quantizer](Bitwig-6.1.7/Key%20Quantizer.bwmodulator) | Modulator | Centers per-voice bipolar modulation on the global or manual root and quantizes it to the chosen scale, with an expanded settings panel. | [Preview](previews/key-quantizer.png) |
 
 Key Quantizer revision 3 targets Windows Bitwig **6.1.7**. Expand it like the
@@ -73,7 +73,17 @@ retain the full pitch span. Offline mono/polyphonic DSP and panel checks pass;
 revision 3 still needs live confirmation. After updating, relaunch through Patchbay and
 insert a new modulator instance to get the expanded panel and polyphonic graph.
 
-For Gesture Loop, download the [build for 6.1.3 and 6.1.4](Bitwig-6.1.3-6.1.4/Gesture%20Loop.bwmodulator) or the [build for 6.1.7 and later](Bitwig-6.1.7/Gesture%20Loop.bwmodulator).
+Gesture Loop revision 3 saves recordings with projects and presets. Project
+and preset recall after a full restart are confirmed on Windows Bitwig
+**6.1.7**. Recording stays at 250 Hz for up to 60 seconds. Update through
+Patchbay Launcher, relaunch Bitwig through Patchbay and insert a new Gesture
+Loop instance before recording; existing instances can retain the older DSP.
+The revision 3 build has not been tested on macOS.
+
+Download [Gesture Loop revision 3 for 6.1.7](Bitwig-6.1.7/Gesture%20Loop.bwmodulator).
+The older [6.1.3 and 6.1.4 build](Bitwig-6.1.3-6.1.4/Gesture%20Loop.bwmodulator)
+keeps recordings only while the instance is running and does not include
+this persistence update.
 
 ![Gesture Loop panel from an earlier build](previews/gesture-loop.png)
 

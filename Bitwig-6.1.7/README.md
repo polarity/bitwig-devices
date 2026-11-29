@@ -9,7 +9,7 @@ and registering the matching build.
 | [Audio Buffer](Audio%20Buffer.bwmodule) | Grid module (tested on Windows x86-64, 6.1.7) |
 | [Chord Arp](Chord%20Arp.bwdevice) | Note device |
 | [FILAR](FILAR.bwdevice) | Instrument |
-| [Gesture Loop](Gesture%20Loop.bwmodulator) | Modulator |
+| [Gesture Loop](Gesture%20Loop.bwmodulator) | Modulator (revision 3; project and preset recall confirmed on Windows 6.1.7) |
 | [Halftime](Halftime.bwdevice) | Audio FX |
 | [Key Quantizer](Key%20Quantizer.bwmodulator) | Modulator (Windows x86-64, offline-tested on 6.1.7) |
 | [Multiband FX-4](Multiband%20FX-4.bwdevice) | Audio FX |
@@ -39,8 +39,13 @@ Offline mono/polyphonic DSP, document and panel-expression checks pass. Insert
 a new instance after relaunching through Patchbay; live confirmation of this
 revision and macOS compatibility are pending.
 
-All 12 devices and the Gesture Loop modulator passed the offline Nitro
-reader check with the Bitwig Studio 6.1.7 macOS arm64 toolchain. The Windows
-6.1.7 Nitro reader also accepted the exact embedded payload from Stutter
-revision 10. Insertion, controls, audio and project recall still need
-verification in Bitwig.
+Gesture Loop revision 3 stores up to 60 seconds of recorded movement at
+250 Hz with projects and presets. Both recall paths after a full restart
+were confirmed on Windows Bitwig **6.1.7**. Relaunch through Patchbay and
+insert a new instance before recording to use the updated DSP. This revision
+has not been tested on macOS.
+
+All 12 devices passed the offline Nitro reader check with the Bitwig Studio
+6.1.7 macOS arm64 toolchain. The Windows 6.1.7 Nitro reader also accepted the
+exact embedded payload from Stutter revision 10. Those offline checks do not
+establish insertion, controls, audio or project recall in Bitwig.
