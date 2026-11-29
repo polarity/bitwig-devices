@@ -1,0 +1,13 @@
+component fx4_dry_sum
+{
+    audio_inport f32<2> low;
+    audio_inport f32<2> low_mid;
+    audio_inport f32<2> high_mid;
+    audio_inport f32<2> high;
+    audio_outport f32<2> output_lr;
+
+    process
+    {
+        output_lr = (low + low_mid) + (high_mid + high);
+    }
+}

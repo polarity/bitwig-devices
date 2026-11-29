@@ -1,0 +1,12 @@
+component AudioBufferDisplay
+{
+   audio_inport f32<2>[4] packet;
+   audio_outport f32<4> wave_display;
+   audio_outport f32<4> pattern_display;
+
+   process
+   {
+      wave_display = <packet[0][0], packet[0][1], packet[1][0], packet[1][1]>;
+      pattern_display = <packet[2][0], packet[2][1], packet[3][0], packet[3][1]>;
+   }
+}

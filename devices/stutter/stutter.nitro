@@ -1,0 +1,471 @@
+component stutter
+{
+   audio_inport f32<2> in;
+   value_inport bool transport_playing;
+   audio_inport f64 beat_time;
+   audio_inport f32 beats_per_frame;
+   audio_inport f64 bar_length;
+   event_inport NoteEvent note_in
+   {
+      if (note_in.type == note_in.NOTE_ON)
+         note_pending = true;
+   }
+
+   value_inport i32 length = 2;
+   value_inport i32 grid = 1;
+   value_inport i32 trigger_mode = 0;
+   value_inport i32 every = 1;
+   audio_inport f32 swing = 0;
+   audio_inport f32 declick = 0.5;
+   audio_inport f32 chance = 1;
+   audio_inport f32 wander = 0;
+   audio_inport f32 bass_hz = 0;
+   audio_inport f32 mix = 1;
+
+   value_inport i32 mode_1 = 0;
+   value_inport i32 rate_1 = 2;
+   audio_inport f32 level_1 = 1;
+   audio_inport f32 tone_1 = 0;
+   audio_inport f32 start_2 = 4;
+   value_inport i32 mode_2 = 1;
+   value_inport i32 rate_2 = 2;
+   audio_inport f32 level_2 = 1;
+   audio_inport f32 tone_2 = 0;
+   audio_inport f32 start_3 = 12;
+   value_inport i32 mode_3 = 2;
+   value_inport i32 rate_3 = 2;
+   audio_inport f32 level_3 = 1;
+   audio_inport f32 tone_3 = 0;
+   audio_inport f32 start_4 = 16;
+   value_inport i32 mode_4 = 3;
+   value_inport i32 rate_4 = 2;
+   audio_inport f32 level_4 = 1;
+   audio_inport f32 tone_4 = 0;
+   audio_inport f32 start_5 = 20;
+   value_inport i32 mode_5 = 0;
+   value_inport i32 rate_5 = 2;
+   audio_inport f32 level_5 = 1;
+   audio_inport f32 tone_5 = 0;
+   audio_inport f32 start_6 = 24;
+   value_inport i32 mode_6 = 5;
+   value_inport i32 rate_6 = 2;
+   audio_inport f32 level_6 = 1;
+   audio_inport f32 tone_6 = 0;
+   audio_inport f32 start_7 = 28;
+   value_inport i32 mode_7 = 7;
+   value_inport i32 rate_7 = 2;
+   value_inport i32 level_7 = 2;
+   value_inport i32 tone_7 = 1;
+   audio_inport f32 start_8 = 30;
+   value_inport i32 mode_8 = 7;
+   value_inport i32 rate_8 = 2;
+   value_inport i32 level_8 = 2;
+   value_inport i32 tone_8 = 1;
+   value_inport i32 selected_slice = 0;
+
+   audio_outport f32<2> out;
+   audio_outport f32<4> slices_a;
+   audio_outport f32<4> slices_b;
+
+   const i32 MAX_FRAMES = 16 * EC.samplerate;
+   const f64 EPSILON = 0.000000001;
+   // The count limits reads to frames written since the last reset or seek.
+   // The large buffer is deliberately never cleared on the audio thread.
+   f32<2>[MAX_FRAMES] history;
+   i32 runtime_magic = 0;
+   i32 write_head = 0;
+   i64 frames_written = 0;
+   bool was_playing = false;
+   f64 previous_host_beat = 0;
+   f64 clock = 0;
+   i32 held_frames = 0;
+   bool note_pending = false;
+   bool note_armed = false;
+   f64 note_start = 0;
+   f64 previous_origin = 0;
+   f64 previous_start = -1;
+   f64 previous_end = -1;
+   i32 previous_mode = -1;
+   i32 previous_rate = -1;
+   i64 slice_frame = 0;
+   f64 slice_increment = 0;
+   i32 repeat_cycle = -1;
+   bool effect_enabled = false;
+   f64 playback_scale = 1;
+   i32 random_state = 2741;
+   i32 fade_frame = 0;
+   i32 fade_length = 0;
+   f32<2> fade_from = 0;
+   f32<2> last_delta = 0;
+   f32<2> tone_low = 0;
+   f32<2> band_delta = 0;
+
+   void clearHistory()
+   {
+      write_head = 0;
+      frames_written = 0;
+      held_frames = 0;
+      note_armed = false;
+      previous_start = -1;
+      previous_end = -1;
+      previous_mode = -1;
+      previous_rate = -1;
+      repeat_cycle = -1;
+      fade_frame = 0;
+      fade_length = 0;
+      last_delta = 0;
+      fade_from = 0;
+      tone_low = 0;
+      band_delta = 0;
+   }
+
+   f64 wrap(f64 value, f64 span)
+   {
+      return value - floor(value / span) * span;
+   }
+
+   i32 grid_cell(f32 ticks, i32 snap)
+   {
+      return cast(floor(ticks / cast(snap, f32) + 0.5), i32);
+   }
+
+   f64 marker(f32 ticks, i32 snap, f32 shuffle)
+   {
+      i32 cell = grid_cell(ticks, snap);
+      f64 shift = (cell % 2 == 1) ? cast(fmax(0, fmin(1, shuffle)), f64) * 0.49 : 0.0;
+      return (cast(cell, f64) + shift) * cast(snap, f64) * 0.125;
+   }
+
+   i32 rate_choice(i32 rate)
+   {
+      return rate < 0 ? 0 : (rate > 14 ? 14 : rate);
+   }
+
+   f64 rate_beats(i32 rate)
+   {
+      i32 choice = rate_choice(rate);
+      i32 family = choice / 5;
+      i32 division = choice % 5;
+      f64 scale = family == 1 ? (2.0 / 3.0) : (family == 2 ? 1.5 : 1.0);
+      return scale / cast(1 << division, f64);
+   }
+
+   f32 encode(f32 ticks, i32 mode, i32 rate, i32 snap)
+   {
+      // At the right edge a snapped marker can fall outside an eight-beat
+      // pattern. The last representable tick rounds to that same cell in SkSL.
+      i32 snapped = grid_cell(ticks, snap) * snap;
+      i32 packed = snapped > 63 ? 63 : snapped;
+      return cast(packed * 64 + mode * 8 + rate_choice(rate) % 5, f32);
+   }
+
+   f32 drawRandom()
+   {
+      random_state = (random_state * 137 + 18731) % 65521;
+      return cast(random_state, f32) / 65521.0;
+   }
+
+   i32 ringIndex(i32 index)
+   {
+      return index < 0 ? index + MAX_FRAMES : index;
+   }
+
+   f32<2> readHistory(f64 frame, f32<2> fallback)
+   {
+      f64 distance = cast(frames_written, f64) - frame;
+      if (distance >= 0.0 && distance <= cast(MAX_FRAMES - 1, f64) && frame >= 0.0)
+      {
+         i32 age = cast(floor(distance), i32);
+         f32 fraction = cast(distance - cast(age, f64), f32);
+         f32<2> newest = history[ringIndex(write_head - age)];
+         if (fraction > 0.0)
+         {
+            f32<2> older = history[ringIndex(write_head - age - 1)];
+            return newest + fraction * (older - newest);
+         }
+         return newest;
+      }
+      return fallback;
+   }
+
+   f32 filterCoefficient(f32 hz)
+   {
+      f32 frequency = fmax(0, fmin(hz, 0.45 * cast(EC.samplerate, f32)));
+      return 1.0 - exp(-6.28318530718 * frequency / cast(EC.samplerate, f32));
+   }
+
+   reset
+   {
+      clearHistory();
+      was_playing = false;
+      note_pending = false;
+      random_state = 2741;
+      runtime_magic = 0;
+   }
+
+   process
+   {
+      if (runtime_magic != 1937012084)
+      {
+         clearHistory();
+         was_playing = false;
+         random_state = 2741;
+         runtime_magic = 1937012084;
+      }
+      if (write_head < 0 || write_head >= MAX_FRAMES || frames_written < 0)
+         clearHistory();
+
+      f64 increment = cast(beats_per_frame, f64);
+      bool playing = transport_playing && increment > 0.0;
+      if (playing)
+      {
+         if (!was_playing)
+         {
+            clearHistory();
+            clock = beat_time;
+         }
+         else if (fabs(beat_time - previous_host_beat) > EPSILON)
+         {
+            // Host position can update each sample or hold for a whole block.
+            f64 expected_delta = cast(held_frames + 1, f64) * increment;
+            f64 delta = beat_time - previous_host_beat;
+            if (delta < 0.0 || fabs(delta - expected_delta) > fmax(2.0 * increment, expected_delta * 0.05))
+               clearHistory();
+            held_frames = 0;
+            clock = beat_time;
+         }
+         else
+         {
+            clock += increment;
+            held_frames++;
+         }
+      }
+      else if (was_playing)
+         clearHistory();
+
+      was_playing = playing;
+      previous_host_beat = beat_time;
+
+      i32 length_index = length < 0 ? 0 : (length > 3 ? 3 : length);
+      f64 pattern_beats = cast(1 << length_index, f64);
+      i32 grid_index = grid < 0 ? 0 : (grid > 2 ? 2 : grid);
+      i32 snap = 4 >> grid_index;
+      i32 every_index = every < 0 ? 0 : (every > 3 ? 3 : every);
+
+      f64 origin = floor((clock + EPSILON) / pattern_beats) * pattern_beats;
+      if (trigger_mode == 1)
+      {
+         f64 phrase = fmax(1.0, bar_length) * cast(2 << every_index, f64);
+         origin = (floor((clock + EPSILON) / phrase) + 1.0) * phrase - fmin(phrase, pattern_beats);
+      }
+      if (trigger_mode == 2)
+      {
+         if (note_pending && playing)
+         {
+            note_start = clock;
+            note_armed = true;
+            previous_start = -1;
+         }
+         origin = note_start;
+      }
+      note_pending = false;
+
+      f64 phase = fmax(0.0, clock - origin);
+      bool active = playing && clock + EPSILON >= origin && clock < origin + pattern_beats &&
+         (trigger_mode != 2 || note_armed);
+      f64 start = 0.0;
+      f64 end = pattern_beats;
+      i32 mode = mode_1;
+      i32 rate = rate_1;
+      f32 level = level_1;
+      f32 tone = tone_1;
+      // All markers share one grid. The highest numbered marker wins ties.
+      u32 selected = 0;
+      for (u32 slot = 1; slot < 8; slot++)
+      {
+         f32 ticks = start_2;
+         i32 next_mode = mode_2;
+         if (slot == 2) { ticks = start_3; next_mode = mode_3; }
+         if (slot == 3) { ticks = start_4; next_mode = mode_4; }
+         if (slot == 4) { ticks = start_5; next_mode = mode_5; }
+         if (slot == 5) { ticks = start_6; next_mode = mode_6; }
+         if (slot == 6) { ticks = start_7; next_mode = mode_7; }
+         if (slot == 7) { ticks = start_8; next_mode = mode_8; }
+         if (next_mode != 7)
+         {
+            f64 point = marker(ticks, snap, swing);
+            if (point <= phase + EPSILON && point >= start && point < pattern_beats)
+            {
+               start = point;
+               selected = slot;
+            }
+            if (point > phase + EPSILON && point < end)
+               end = point;
+         }
+      }
+      if (selected == 1) { mode = mode_2; rate = rate_2; level = level_2; tone = tone_2; }
+      if (selected == 2) { mode = mode_3; rate = rate_3; level = level_3; tone = tone_3; }
+      if (selected == 3) { mode = mode_4; rate = rate_4; level = level_4; tone = tone_4; }
+      if (selected == 4) { mode = mode_5; rate = rate_5; level = level_5; tone = tone_5; }
+      if (selected == 5) { mode = mode_6; rate = rate_6; level = level_6; tone = tone_6; }
+      if (selected == 6) { mode = mode_7; rate = rate_7; level = 0.5 * cast(level_7, f32); tone = 0.65 * cast(tone_7 - 1, f32); }
+      if (selected == 7) { mode = mode_8; rate = rate_8; level = 0.5 * cast(level_8, f32); tone = 0.65 * cast(tone_8 - 1, f32); }
+
+      f32<2> dry = in;
+      f32<2> wet = dry;
+      bool boundary = false;
+      i32 max_fade = 0;
+      history[write_head] = dry;
+      if (active)
+      {
+         f64 elapsed = fmax(0.0, phase - start);
+         f64 span = end - start;
+         bool new_slice = origin != previous_origin || start != previous_start ||
+            end != previous_end || mode != previous_mode || rate != previous_rate;
+         if (new_slice)
+         {
+            slice_frame = frames_written - cast(floor(elapsed / increment + 0.5), i64);
+            slice_increment = increment;
+            effect_enabled = drawRandom() < chance;
+            playback_scale = 1.0 - 0.18 * cast(wander * drawRandom(), f64);
+            if (slice_frame >= 0)
+            {
+               i64 nudge = cast(cast(wander, f64) * 0.03 * cast(drawRandom(), f64) / increment, i64);
+               slice_frame -= nudge;
+            }
+            repeat_cycle = -1;
+            tone_low = dry;
+         }
+
+         previous_origin = origin;
+         previous_start = start;
+         previous_end = end;
+         previous_mode = mode;
+         previous_rate = rate;
+
+         f64 unit = rate_beats(rate);
+         f64 local = fmin(elapsed, span);
+         f64 normalized = local / span;
+         f64 offset = local;
+         f32 gate = 1.0;
+         i32 cycle = -1;
+         if (mode == 1)
+         {
+            cycle = cast(floor(local / unit), i32);
+            offset = wrap(local, unit);
+         }
+         else if (mode == 2)
+            offset = -local - slice_increment;
+         else if (mode == 3)
+            offset = local * (1.0 - 0.5 * normalized);
+         else if (mode == 4)
+         {
+            f64 half_cycle = fmin(unit, span) * 0.5;
+            f64 triangle = wrap(local, half_cycle * 2.0);
+            offset = half_cycle - fabs(triangle - half_cycle);
+         }
+         else if (mode == 5)
+         {
+            // The first repeats lock to Rate. Within each repeat, the read
+            // span contracts and a tapered gate leaves room for the next hit.
+            cycle = cast(floor(local / unit), i32);
+            f64 phase_in_hit = wrap(local, unit) / unit;
+            offset = phase_in_hit * unit * (1.0 - 0.78 * normalized);
+            gate = cast(fmax(0.0, fmin(1.0, (0.78 - phase_in_hit) * 12.5)), f32);
+         }
+
+         boundary = new_slice || cycle != repeat_cycle;
+         repeat_cycle = cycle;
+         max_fade = cast(floor(fmin(unit, span) * 0.25 / increment), i32);
+         if (effect_enabled)
+         {
+            if (mode == 6)
+               wet = 0;
+            else if (mode != 0 && slice_frame >= 0)
+            {
+               f64 source = cast(slice_frame, f64) + offset * playback_scale / slice_increment;
+               wet = readHistory(fmin(source, cast(frames_written, f64)), dry) * gate;
+            }
+
+            if (tone != 0.0)
+            {
+               f32 cutoff = 1000.0 + 9000.0 * (1.0 - fabs(tone));
+               tone_low += filterCoefficient(cutoff) * (wet - tone_low);
+               if (tone < 0)
+                  wet = tone_low + (1.0 + tone) * (wet - tone_low);
+               else
+                  wet -= tone * tone_low;
+            }
+            wet *= level;
+         }
+      }
+      else
+      {
+         boundary = previous_start >= 0;
+         previous_start = -1;
+      }
+
+      // High-pass the wet-minus-dry difference so the dry low band stays in place.
+      f32<2> delta = wet - dry;
+      if (bass_hz > 0.0)
+      {
+         f32 coefficient = filterCoefficient(bass_hz);
+         band_delta += coefficient * (delta - band_delta);
+         delta -= band_delta;
+      }
+      else
+         band_delta = 0;
+
+      if (boundary)
+      {
+         fade_frame = 0;
+         f32 requested = declick * 0.012 * cast(EC.samplerate, f32);
+         fade_length = cast(active ? fmin(requested, cast(max_fade, f32)) : requested, i32);
+         fade_from = last_delta;
+      }
+      if (fade_frame < fade_length)
+      {
+         fade_frame++;
+         f32 amount = cast(fade_frame, f32) / cast(fade_length, f32);
+         delta = fade_from + amount * (delta - fade_from);
+      }
+      last_delta = delta;
+      out = dry + mix * delta;
+
+      write_head++;
+      if (write_head >= MAX_FRAMES)
+         write_head = 0;
+      frames_written++;
+
+      f32<4> display_a = 0;
+      display_a[0] = encode(0, mode_1, rate_1, snap);
+      display_a[1] = encode(start_2, mode_2, rate_2, snap);
+      display_a[2] = encode(start_3, mode_3, rate_3, snap);
+      display_a[3] = encode(start_4, mode_4, rate_4, snap);
+      f32<4> display_b = 0;
+      display_b[0] = encode(start_5, mode_5, rate_5, snap);
+      display_b[1] = encode(start_6, mode_6, rate_6, snap);
+      display_b[2] = encode(start_7, mode_7, rate_7, snap);
+      display_b[3] = encode(start_8, mode_8, rate_8, snap);
+      // Each slice word fits in 12 bits. Put phase and configuration in the
+      // second vector while staying within the three-audio-output host ABI.
+      for (i32 lane = 0; lane < 4; lane++)
+         display_a[lane] += 4096.0 * display_b[lane];
+      display_b[0] = active ? cast(phase, f32) : -1.0;
+      display_b[1] = 1.0 + cast(length_index + 4 * grid_index, f32) + swing * 0.25;
+      display_b[2] = cast(selected_slice, f32);
+      // Two family bits per slot fit exactly in this spare telemetry lane.
+      // Keeping them separate preserves both 12-bit slice words per lane.
+      i32 rate_families = (rate_choice(rate_1) / 5)
+                        + ((rate_choice(rate_2) / 5) << 2)
+                        + ((rate_choice(rate_3) / 5) << 4)
+                        + ((rate_choice(rate_4) / 5) << 6)
+                        + ((rate_choice(rate_5) / 5) << 8)
+                        + ((rate_choice(rate_6) / 5) << 10)
+                        + ((rate_choice(rate_7) / 5) << 12)
+                        + ((rate_choice(rate_8) / 5) << 14);
+      display_b[3] = cast(rate_families, f32);
+      slices_a = display_a;
+      slices_b = display_b;
+   }
+}

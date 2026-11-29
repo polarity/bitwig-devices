@@ -1,0 +1,19 @@
+component panel_state
+{
+    audio_inport f32 gain_db;
+    audio_inport f32 target_lufs;
+    audio_inport f32 ceiling_dbfs;
+    value_inport bool clip_enabled = true;
+    value_inport i32 theme_id = 0;
+    audio_outport f32<4> ui;
+    audio_outport f32<4> style;
+
+    process
+    {
+        ui = <fmax(0.0, fmin(1.0, (gain_db + 36.0) / 72.0)),
+              fmax(0.0, fmin(1.0, (target_lufs + 36.0) / 36.0)),
+              fmax(0.0, fmin(1.0, (ceiling_dbfs + 24.0) / 24.0)),
+              clip_enabled ? 1.0 : 0.0>;
+        style = <theme_id.f32, 0.0, 0.0, 0.0>;
+    }
+}

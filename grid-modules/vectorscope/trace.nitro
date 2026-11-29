@@ -1,0 +1,65 @@
+component VectorscopeTrace
+{
+    audio_inport f32<4> display;
+    audio_inport f32 persistence = 0.008;
+    audio_outport f32<4> recent;
+    audio_outport f32<4> middle;
+    audio_outport f32<4> oldest;
+
+    const i32 POINTS = 22;
+    const i32 POINT_BASE = 4096;
+    const i32 STATE_READY = 0x56534350;
+    i32 runtime_magic = 0;
+    i32 head = 0;
+    i32 wait_frames = 0;
+    i32 interval = 0;
+    i32[POINTS] points;
+    i32[11] words;
+
+    i32 coordinate(f32 value)
+    {
+        // Reserve the all-zero code for history that has yet to be captured.
+        return (fmin(1.0, fmax(-1.0, value)) * 31.0 + 32.5).i32;
+    }
+
+    process
+    {
+        i32 spacing = (fmin(0.040, fmax(0.002, persistence))
+                       * (EC.samplerate.f32 / 21.0) + 0.5).i32;
+        if (spacing < 1) spacing = 1;
+        if (runtime_magic != STATE_READY || interval != spacing)
+        {
+            runtime_magic = STATE_READY;
+            interval = spacing;
+            wait_frames = 0;
+            head = 0;
+            for (i32 i = 0; i < POINTS; i++) points[i] = 0;
+            for (i32 i = 0; i < 11; i++) words[i] = 0;
+        }
+
+        f32<4> sample = display;
+        if (wait_frames == 0)
+        {
+            wait_frames = interval;
+            if (head == 0) head = POINTS;
+            head--;
+            points[head] = coordinate(sample[0]) + 64 * coordinate(sample[1]);
+            i32 index = head;
+            // Two XY points fit exactly into the 24 integer bits of a float.
+            for (i32 i = 0; i < 11; i++)
+            {
+                i32 newest = points[index];
+                index++;
+                if (index == POINTS) index = 0;
+                words[i] = newest + points[index] * POINT_BASE;
+                index++;
+                if (index == POINTS) index = 0;
+            }
+        }
+        wait_frames--;
+
+        recent = <words[0].f32, words[1].f32, words[2].f32, words[3].f32>;
+        middle = <words[4].f32, words[5].f32, words[6].f32, words[7].f32>;
+        oldest = <words[8].f32, words[9].f32, words[10].f32, sample[2]>;
+    }
+}

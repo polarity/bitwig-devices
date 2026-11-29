@@ -1,0 +1,185 @@
+import "fft/stfft";
+import "window/window";
+
+component shard
+{
+    const u32 FFT_SIZE = 2048;
+    const u32 OVERLAP_SIZE = FFT_SIZE * 3 / 4;
+
+    STFFT!<FFT_SIZE, OVERLAP_SIZE> left;
+    STFFT!<FFT_SIZE, OVERLAP_SIZE> right;
+    i32 active_split = 15;
+    i32 previous_split = 15;
+    f32 split_fade = 1.0;
+
+    audio_inport f32<2> in_lr;
+    audio_inport f32<4> gains_00_03;
+    audio_inport f32<4> gains_04_07;
+    audio_inport f32<4> gains_08_11;
+    audio_inport f32<4> gains_12_15;
+    audio_inport f32<4> gains_16_19;
+    audio_inport f32<4> gains_20_23;
+    audio_inport f32<4> gains_24_27;
+    audio_inport f32<4> gains_28_31;
+    audio_inport f32<4> gains_32_35;
+    audio_inport f32<4> gains_36_39;
+    audio_inport f32<4> gains_40_43;
+    audio_inport f32<4> gains_44_47;
+    audio_inport f32<4> gains_48_51;
+    audio_inport f32<4> gains_52_55;
+    audio_inport f32<4> gains_56_59;
+    audio_inport f32<4> gains_60_63;
+    audio_inport f32 mix_amount;
+    value_inport i32 split;
+    audio_outport f32<2> out_lr;
+
+    f32 decoded_gain_db(f32 packed)
+    {
+        f32 level_code = floor(packed * 0.5);
+        f32 gain_normalized = packed - level_code * 2.0;
+        return gain_normalized * 72.0 - 60.0;
+    }
+
+    init
+    {
+        left.initialize(WindowType.BLACKMANNHARRIS);
+        right.initialize(WindowType.BLACKMANNHARRIS);
+    }
+
+    process
+    {
+        bool ready_left = left.push_input_sample(in_lr[0]);
+        bool ready_right = right.push_input_sample(in_lr[1]);
+        i32 requested_split = split;
+        f32 fade_step = 1.0 / (0.05 * EC.samplerate.f32);
+        f32 wet_mix = fmax(0.0, fmin(1.0, mix_amount));
+
+        if (requested_split != 3 && requested_split != 7 && requested_split != 15 && requested_split != 31 && requested_split != 63)
+        {
+            requested_split = 15;
+        }
+        if (requested_split != active_split)
+        {
+            previous_split = active_split;
+            active_split = requested_split;
+            split_fade = 0.0;
+        }
+        split_fade = fmin(1.0, split_fade + fade_step);
+
+        if (ready_left && ready_right)
+        {
+            f32[FFT_SIZE]& spectrum_left = left.pull_input_fft();
+            f32[FFT_SIZE]& spectrum_right = right.pull_input_fft();
+            f32 nyquist_hz = EC.samplerate.f32 * 0.5;
+            f32 maximum_hz = fmin(20000.0, nyquist_hz);
+            f32 log_span = log(maximum_hz / 20.0);
+            for (u32 k = 0; k < FFT_SIZE / 2; ++k)
+            {
+                f32 hz = k == 0 ? 0.0 : k.f32 * EC.samplerate.f32 / FFT_SIZE.f32;
+                f32 position = hz <= 20.0 ? 0.0 : log(fmin(hz, maximum_hz) / 20.0) / log_span;
+                i32 band_new = (position * active_split.f32).i32;
+                i32 band_old = (position * previous_split.f32).i32;
+                f32 db_new;
+                f32 db_old;
+                f32 gain_new;
+                f32 gain_old;
+                f32 coefficient;
+                u32 real_index;
+                u32 imag_index;
+
+                if (band_new < 0) band_new = 0;
+                if (band_new >= active_split) band_new = active_split - 1;
+                if (band_old < 0) band_old = 0;
+                if (band_old >= previous_split) band_old = previous_split - 1;
+
+                if (band_new < 4) db_new = gains_00_03[band_new.u32];
+                else if (band_new < 8) db_new = gains_04_07[(band_new - 4).u32];
+                else if (band_new < 12) db_new = gains_08_11[(band_new - 8).u32];
+                else if (band_new < 16) db_new = gains_12_15[(band_new - 12).u32];
+                else if (band_new < 20) db_new = gains_16_19[(band_new - 16).u32];
+                else if (band_new < 24) db_new = gains_20_23[(band_new - 20).u32];
+                else if (band_new < 28) db_new = gains_24_27[(band_new - 24).u32];
+                else if (band_new < 32) db_new = gains_28_31[(band_new - 28).u32];
+                else if (band_new < 36) db_new = gains_32_35[(band_new - 32).u32];
+                else if (band_new < 40) db_new = gains_36_39[(band_new - 36).u32];
+                else if (band_new < 44) db_new = gains_40_43[(band_new - 40).u32];
+                else if (band_new < 48) db_new = gains_44_47[(band_new - 44).u32];
+                else if (band_new < 52) db_new = gains_48_51[(band_new - 48).u32];
+                else if (band_new < 56) db_new = gains_52_55[(band_new - 52).u32];
+                else if (band_new < 60) db_new = gains_56_59[(band_new - 56).u32];
+                else db_new = gains_60_63[(band_new - 60).u32];
+
+                if (band_old < 4) db_old = gains_00_03[band_old.u32];
+                else if (band_old < 8) db_old = gains_04_07[(band_old - 4).u32];
+                else if (band_old < 12) db_old = gains_08_11[(band_old - 8).u32];
+                else if (band_old < 16) db_old = gains_12_15[(band_old - 12).u32];
+                else if (band_old < 20) db_old = gains_16_19[(band_old - 16).u32];
+                else if (band_old < 24) db_old = gains_20_23[(band_old - 20).u32];
+                else if (band_old < 28) db_old = gains_24_27[(band_old - 24).u32];
+                else if (band_old < 32) db_old = gains_28_31[(band_old - 28).u32];
+                else if (band_old < 36) db_old = gains_32_35[(band_old - 32).u32];
+                else if (band_old < 40) db_old = gains_36_39[(band_old - 36).u32];
+                else if (band_old < 44) db_old = gains_40_43[(band_old - 40).u32];
+                else if (band_old < 48) db_old = gains_44_47[(band_old - 44).u32];
+                else if (band_old < 52) db_old = gains_48_51[(band_old - 48).u32];
+                else if (band_old < 56) db_old = gains_52_55[(band_old - 52).u32];
+                else if (band_old < 60) db_old = gains_56_59[(band_old - 56).u32];
+                else db_old = gains_60_63[(band_old - 60).u32];
+
+                db_new = decoded_gain_db(db_new);
+                db_old = decoded_gain_db(db_old);
+
+                gain_new = db_new <= -59.999 ? 0.0 : pow(10.0, db_new * 0.05);
+                gain_old = db_old <= -59.999 ? 0.0 : pow(10.0, db_old * 0.05);
+                coefficient = (1.0 - wet_mix) + wet_mix * (gain_old + (gain_new - gain_old) * split_fade);
+
+                if (k == 0)
+                {
+                    spectrum_left[0] = spectrum_left[0] * coefficient;
+                    spectrum_right[0] = spectrum_right[0] * coefficient;
+                }
+                else
+                {
+                    real_index = k * 2;
+                    imag_index = real_index + 1;
+                    spectrum_left[real_index] = spectrum_left[real_index] * coefficient;
+                    spectrum_left[imag_index] = spectrum_left[imag_index] * coefficient;
+                    spectrum_right[real_index] = spectrum_right[real_index] * coefficient;
+                    spectrum_right[imag_index] = spectrum_right[imag_index] * coefficient;
+                }
+            }
+
+            f32 nyquist_position = 1.0;
+            i32 nyquist_new = active_split - 1;
+            i32 nyquist_old = previous_split - 1;
+            f32 nyquist_db_new;
+            f32 nyquist_db_old;
+            if (nyquist_new < 4) nyquist_db_new = gains_00_03[nyquist_new.u32];
+            else if (nyquist_new < 8) nyquist_db_new = gains_04_07[(nyquist_new - 4).u32];
+            else if (nyquist_new < 16) nyquist_db_new = nyquist_new < 12 ? gains_08_11[(nyquist_new - 8).u32] : gains_12_15[(nyquist_new - 12).u32];
+            else if (nyquist_new < 32) nyquist_db_new = nyquist_new < 20 ? gains_16_19[(nyquist_new - 16).u32] : (nyquist_new < 24 ? gains_20_23[(nyquist_new - 20).u32] : (nyquist_new < 28 ? gains_24_27[(nyquist_new - 24).u32] : gains_28_31[(nyquist_new - 28).u32]));
+            else if (nyquist_new < 48) nyquist_db_new = nyquist_new < 36 ? gains_32_35[(nyquist_new - 32).u32] : (nyquist_new < 40 ? gains_36_39[(nyquist_new - 36).u32] : (nyquist_new < 44 ? gains_40_43[(nyquist_new - 40).u32] : gains_44_47[(nyquist_new - 44).u32]));
+            else nyquist_db_new = nyquist_new < 52 ? gains_48_51[(nyquist_new - 48).u32] : (nyquist_new < 56 ? gains_52_55[(nyquist_new - 52).u32] : (nyquist_new < 60 ? gains_56_59[(nyquist_new - 56).u32] : gains_60_63[(nyquist_new - 60).u32]));
+            if (nyquist_old < 4) nyquist_db_old = gains_00_03[nyquist_old.u32];
+            else if (nyquist_old < 8) nyquist_db_old = gains_04_07[(nyquist_old - 4).u32];
+            else if (nyquist_old < 16) nyquist_db_old = nyquist_old < 12 ? gains_08_11[(nyquist_old - 8).u32] : gains_12_15[(nyquist_old - 12).u32];
+            else if (nyquist_old < 32) nyquist_db_old = nyquist_old < 20 ? gains_16_19[(nyquist_old - 16).u32] : (nyquist_old < 24 ? gains_20_23[(nyquist_old - 20).u32] : (nyquist_old < 28 ? gains_24_27[(nyquist_old - 24).u32] : gains_28_31[(nyquist_old - 28).u32]));
+            else if (nyquist_old < 48) nyquist_db_old = nyquist_old < 36 ? gains_32_35[(nyquist_old - 32).u32] : (nyquist_old < 40 ? gains_36_39[(nyquist_old - 36).u32] : (nyquist_old < 44 ? gains_40_43[(nyquist_old - 40).u32] : gains_44_47[(nyquist_old - 44).u32]));
+            else nyquist_db_old = nyquist_old < 52 ? gains_48_51[(nyquist_old - 48).u32] : (nyquist_old < 56 ? gains_52_55[(nyquist_old - 52).u32] : (nyquist_old < 60 ? gains_56_59[(nyquist_old - 56).u32] : gains_60_63[(nyquist_old - 60).u32]));
+            nyquist_db_new = decoded_gain_db(nyquist_db_new);
+            nyquist_db_old = decoded_gain_db(nyquist_db_old);
+            f32 nyquist_gain_new = nyquist_db_new <= -59.999 ? 0.0 : pow(10.0, nyquist_db_new * 0.05);
+            f32 nyquist_gain_old = nyquist_db_old <= -59.999 ? 0.0 : pow(10.0, nyquist_db_old * 0.05);
+            f32 nyquist_coefficient = (1.0 - wet_mix) + wet_mix * (nyquist_gain_old + (nyquist_gain_new - nyquist_gain_old) * split_fade);
+            spectrum_left[1] = spectrum_left[1] * nyquist_coefficient;
+            spectrum_right[1] = spectrum_right[1] * nyquist_coefficient;
+
+            left.push_output_fft(spectrum_left);
+            right.push_output_fft(spectrum_right);
+        }
+
+        f32 left_sample = left.pull_output_sample();
+        f32 right_sample = right.pull_output_sample();
+        out_lr = <left_sample, right_sample>;
+    }
+}

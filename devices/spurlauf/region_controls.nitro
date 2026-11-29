@@ -1,0 +1,16 @@
+component SpurlaufRegionControls
+{
+    audio_inport f32 start;
+    audio_inport f32 end;
+    audio_inport f32 move;
+    audio_outport f32 effective_start;
+    audio_outport f32 effective_end;
+    process
+    {
+        f32 first = fmax(0, fmin(99.999, start));
+        f32 last = fmax(first + 0.001, fmin(100, end));
+        f32 delta = fmax(0.0 - first, fmin(100.0 - last, move));
+        effective_start = first + delta;
+        effective_end = last + delta;
+    }
+}

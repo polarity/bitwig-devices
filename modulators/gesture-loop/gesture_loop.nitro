@@ -1,0 +1,486 @@
+component gesture_loop
+{
+   const i32 BUFFER_HZ = 250;
+   const i32 MAX_SAMPLES = 15000;
+   const i32 STATE_SIZE = 15003;
+   const i32 PAGE_POINTS = 250;
+   const i32 PAGE_SIZE = 256;
+   const i32 PAGE_COUNT = 60;
+   const i64 ALL_PAGES = 1152921504606846975;
+   const f32 MAX_SECONDS = 60.0;
+   const f32 MOTION_EPSILON = 0.0001;
+   const f32 TRIM_TAIL_SECONDS = 0.010;
+   const i32 TRIM_TAIL_POINTS = 3;
+
+   i32 point_count = 0;
+   i32 record_frames = 0;
+   i32 loop_frames = 0;
+   i32 play_frame = 0;
+   i32 last_motion_point_count = 0;
+   i32 last_motion_frame = 0;
+   i32 trim_point_count = 0;
+   i32 tail_frames = 0;
+   f32 capture_accumulator = 0;
+   f32 arm_value = 0;
+   f32 motion_value = 0;
+   f32 motion_delta = 0;
+   bool is_armed = false;
+   bool is_recording = false;
+   bool is_playing = false;
+   bool record_requested = false;
+   bool clear_requested = false;
+   f32 position = 0;
+   f32 fraction = 0;
+   f32 value = 0;
+   f32 crossfade_frames = 0;
+   f32 crossfade_offset = 0;
+   f32 start_position = 0;
+   f32 start_fraction = 0;
+   f32 start_value = 0;
+   f32 crossfade_mix = 0;
+   i32 index0 = 0;
+   i32 index1 = 0;
+   i32 start_index0 = 0;
+   i32 start_index1 = 0;
+   i32 state_index = 0;
+   i32 state_count = 0;
+   i32 state_frames = 0;
+   i32 snapshot_frames = 0;
+   f32 state_seconds = 0;
+   bool state_changed = false;
+   bool state_valid = false;
+   bool snapshot_due = false;
+   i32 state_page = 0;
+   i32 state_offset = 0;
+   i32 snapshot_serial = 0;
+   f32 restore_serial = 0;
+   i64 received_pages = 0;
+   bool restore_pending = true;
+   f32 observed_serial = 0;
+   f32 observed_format = 0;
+   f32 observed_count = 0;
+   f32 observed_seconds = 0;
+   f32 observed_first = 0;
+
+   // Keep scalars before the large array for Bitwig 6.1's JIT field offsets.
+   f32[MAX_SAMPLES] buffer = zero_init;
+   f32[STATE_SIZE] snapshot = zero_init;
+   f32[STATE_SIZE] restore_buffer = zero_init;
+   f32[PAGE_SIZE] packet = zero_init;
+
+   audio_inport f32 control;
+
+   event_inport void record
+   {
+      record_requested = true;
+   }
+
+   event_inport void clear
+   {
+      clear_requested = true;
+   }
+
+   // Value inputs retain both cold-start arrays and later preset/undo updates.
+   // Array value inputs must have no handler, since arrays cannot be compared.
+   value_inport[PAGE_COUNT] f32[PAGE_SIZE] restore;
+
+   audio_outport f32 out;
+   audio_outport f32 recording;
+   event_outport[PAGE_COUNT] f32[PAGE_SIZE] saved;
+
+   bool same_stored_value(f32 a, f32 b)
+   {
+      return a == b || (is_nan(a) && is_nan(b));
+   }
+
+   process
+   {
+      if (restore_pending || !same_stored_value(restore[0][253], observed_serial)
+         || !same_stored_value(restore[0][250], observed_format)
+         || !same_stored_value(restore[0][251], observed_count)
+         || !same_stored_value(restore[0][252], observed_seconds)
+         || !same_stored_value(restore[0][0], observed_first))
+      {
+         observed_serial = restore[0][253];
+         observed_format = restore[0][250];
+         observed_count = restore[0][251];
+         observed_seconds = restore[0][252];
+         observed_first = restore[0][0];
+         packet = restore[0];
+         if (!is_finite(packet[250]) || !is_finite(packet[251])
+            || !is_finite(packet[252]) || !is_finite(packet[253]))
+         {
+            packet[250] = 0.0;
+            packet[251] = 0.0;
+            packet[252] = 0.0;
+            packet[253] = 0.0;
+         }
+         restore_serial = packet[253];
+         restore_buffer[MAX_SAMPLES] = packet[250];
+         restore_buffer[MAX_SAMPLES + 1] = packet[251];
+         restore_buffer[MAX_SAMPLES + 2] = packet[252];
+         received_pages = 0;
+         state_page = 0;
+         while (state_page < PAGE_COUNT)
+         {
+            packet = restore[state_page];
+            if (!is_finite(packet[250]) || !is_finite(packet[251])
+               || !is_finite(packet[252]) || !is_finite(packet[253]))
+            {
+               packet[250] = 0.0;
+               packet[251] = 0.0;
+               packet[252] = 0.0;
+               packet[253] = 0.0;
+            }
+            if (packet[253] == restore_serial
+               && packet[250] == restore_buffer[MAX_SAMPLES]
+               && packet[251] == restore_buffer[MAX_SAMPLES + 1]
+               && packet[252] == restore_buffer[MAX_SAMPLES + 2])
+            {
+               state_offset = state_page * PAGE_POINTS;
+               state_index = 0;
+               while (state_index < PAGE_POINTS)
+               {
+                  restore_buffer[state_offset + state_index] = packet[state_index];
+                  state_index = state_index + 1;
+               }
+               received_pages = received_pages | (1.i64 << state_page.i64);
+            }
+            state_page = state_page + 1;
+         }
+         restore_pending = received_pages != ALL_PAGES;
+      }
+      if (received_pages == ALL_PAGES)
+      {
+         received_pages = 0;
+         state_changed = false;
+         state_index = 0;
+         while (state_index < STATE_SIZE)
+         {
+            if (restore_buffer[state_index] != snapshot[state_index])
+            {
+               state_changed = true;
+            }
+            state_index = state_index + 1;
+         }
+         if (state_changed)
+         {
+            state_seconds = restore_buffer[MAX_SAMPLES + 2];
+            state_valid = restore_buffer[MAX_SAMPLES] == 1.0
+               && is_finite(restore_buffer[MAX_SAMPLES + 1])
+               && restore_buffer[MAX_SAMPLES + 1] >= 0.0
+               && restore_buffer[MAX_SAMPLES + 1] <= MAX_SAMPLES.f32
+               && is_finite(state_seconds) && state_seconds >= 0.0 && state_seconds <= MAX_SECONDS
+               && restore_serial >= 0.0 && restore_serial < 8388608.0
+               && restore_serial == restore_serial.i32.f32;
+            state_count = 0;
+            if (state_valid)
+            {
+               state_count = restore_buffer[MAX_SAMPLES + 1].i32;
+               state_valid = state_count.f32 == restore_buffer[MAX_SAMPLES + 1]
+                  && (state_count == 0 || state_seconds > 0.0);
+               state_index = 0;
+               while (state_index < state_count)
+               {
+                  if (!is_finite(restore_buffer[state_index]))
+                  {
+                     state_valid = false;
+                  }
+                  state_index = state_index + 1;
+               }
+            }
+            point_count = 0;
+            loop_frames = 0;
+            play_frame = 0;
+            record_frames = 0;
+            is_armed = false;
+            is_recording = false;
+            is_playing = false;
+            snapshot_due = false;
+            snapshot_frames = 0;
+            if (state_valid && state_count > 0)
+            {
+               point_count = state_count;
+               loop_frames = (state_seconds * EC.samplerate.f32 + 0.5).i32;
+               if (loop_frames < 1)
+               {
+                  loop_frames = 1;
+               }
+               state_index = 0;
+               while (state_index < point_count)
+               {
+                  buffer[state_index] = restore_buffer[state_index];
+                  state_index = state_index + 1;
+               }
+               snapshot_serial = restore_serial.i32;
+               is_playing = true;
+            }
+            state_index = 0;
+            while (state_index < STATE_SIZE)
+            {
+               snapshot[state_index] = restore_buffer[state_index];
+               state_index = state_index + 1;
+            }
+         }
+      }
+      if (clear_requested)
+      {
+         snapshot_due = true;
+         point_count = 0;
+         record_frames = 0;
+         loop_frames = 0;
+         play_frame = 0;
+         last_motion_point_count = 0;
+         last_motion_frame = 0;
+         capture_accumulator = 0;
+         is_armed = false;
+         is_recording = false;
+         is_playing = false;
+         record_requested = false;
+         clear_requested = false;
+      }
+      else if (record_requested)
+      {
+         snapshot_due = true;
+         if (is_armed)
+         {
+            point_count = 0;
+            record_frames = 0;
+            loop_frames = 0;
+            play_frame = 0;
+            last_motion_point_count = 0;
+            last_motion_frame = 0;
+            capture_accumulator = 0;
+            is_armed = false;
+            is_recording = false;
+            is_playing = false;
+         }
+         else if (is_recording)
+         {
+            tail_frames = (TRIM_TAIL_SECONDS * EC.samplerate.f32).i32;
+            loop_frames = last_motion_frame + tail_frames;
+            if (loop_frames > record_frames)
+            {
+               loop_frames = record_frames;
+            }
+            if (loop_frames < 1)
+            {
+               loop_frames = 1;
+            }
+            trim_point_count = last_motion_point_count + TRIM_TAIL_POINTS;
+            if (trim_point_count > point_count)
+            {
+               trim_point_count = point_count;
+            }
+            point_count = trim_point_count;
+            play_frame = 0;
+            is_armed = false;
+            is_recording = false;
+            is_playing = point_count > 0;
+         }
+         else
+         {
+            point_count = 0;
+            record_frames = 0;
+            loop_frames = 0;
+            play_frame = 0;
+            last_motion_point_count = 0;
+            last_motion_frame = 0;
+            capture_accumulator = 0;
+            arm_value = control;
+            motion_value = control;
+            is_armed = true;
+            is_recording = false;
+            is_playing = false;
+         }
+         record_requested = false;
+      }
+
+      recording = (is_armed || is_recording) ? 1.0 : 0.0;
+
+      if (is_armed)
+      {
+         out = control;
+         motion_delta = control - arm_value;
+         if (motion_delta < 0)
+         {
+            motion_delta = 0 - motion_delta;
+         }
+         if (motion_delta >= MOTION_EPSILON)
+         {
+            buffer[0] = arm_value;
+            buffer[1] = control;
+            point_count = 2;
+            record_frames = 1;
+            last_motion_point_count = 2;
+            last_motion_frame = 1;
+            capture_accumulator = 0;
+            motion_value = control;
+            is_armed = false;
+            is_recording = true;
+         }
+      }
+      else if (is_recording)
+      {
+         out = control;
+         record_frames = record_frames + 1;
+         capture_accumulator += BUFFER_HZ.f32;
+         if (capture_accumulator >= EC.samplerate.f32)
+         {
+            capture_accumulator -= EC.samplerate.f32;
+            if (point_count < MAX_SAMPLES)
+            {
+               buffer[point_count] = control;
+               point_count = point_count + 1;
+               motion_delta = control - motion_value;
+               if (motion_delta < 0)
+               {
+                  motion_delta = 0 - motion_delta;
+               }
+               if (motion_delta >= MOTION_EPSILON)
+               {
+                  motion_value = control;
+                  last_motion_point_count = point_count;
+                  last_motion_frame = record_frames;
+               }
+            }
+         }
+
+         if (record_frames.f32 >= MAX_SECONDS * EC.samplerate.f32)
+         {
+            snapshot_due = true;
+            tail_frames = (TRIM_TAIL_SECONDS * EC.samplerate.f32).i32;
+            loop_frames = last_motion_frame + tail_frames;
+            if (loop_frames > record_frames)
+            {
+               loop_frames = record_frames;
+            }
+            if (loop_frames < 1)
+            {
+               loop_frames = 1;
+            }
+            trim_point_count = last_motion_point_count + TRIM_TAIL_POINTS;
+            if (trim_point_count > point_count)
+            {
+               trim_point_count = point_count;
+            }
+            point_count = trim_point_count;
+            play_frame = 0;
+            is_armed = false;
+            is_recording = false;
+            is_playing = point_count > 0;
+         }
+      }
+      else if (is_playing)
+      {
+         if (point_count <= 1 || loop_frames <= 1)
+         {
+            out = buffer[0];
+         }
+         else
+         {
+            position = play_frame.f32 * (point_count - 1).f32 / (loop_frames - 1).f32;
+            index0 = position.i32;
+            if (index0 >= point_count)
+            {
+               index0 = point_count - 1;
+            }
+            index1 = index0 + 1;
+            if (index1 >= point_count)
+            {
+               index1 = point_count - 1;
+            }
+            fraction = position - index0.f32;
+            value = buffer[index0] + (buffer[index1] - buffer[index0]) * fraction;
+
+            crossfade_frames = fmin(0.010 * EC.samplerate.f32, loop_frames.f32 * 0.5);
+            if (crossfade_frames > 0 && play_frame.f32 >= loop_frames.f32 - crossfade_frames)
+            {
+               crossfade_offset = play_frame.f32 - (loop_frames.f32 - crossfade_frames);
+               start_position = crossfade_offset * (point_count - 1).f32 / (loop_frames - 1).f32;
+               start_index0 = start_position.i32;
+               start_index1 = start_index0 + 1;
+               if (start_index1 >= point_count)
+               {
+                  start_index1 = point_count - 1;
+               }
+               start_fraction = start_position - start_index0.f32;
+               start_value = buffer[start_index0] + (buffer[start_index1] - buffer[start_index0]) * start_fraction;
+               crossfade_mix = crossfade_offset / crossfade_frames;
+               value += (start_value - value) * crossfade_mix;
+            }
+            out = value;
+         }
+
+         play_frame = play_frame + 1;
+         if (play_frame >= loop_frames)
+         {
+            play_frame = 0;
+         }
+      }
+      else
+      {
+         out = control;
+      }
+
+      if (is_recording)
+      {
+         snapshot_frames = snapshot_frames + 1;
+         if (snapshot_frames.f32 >= EC.samplerate.f32 * 0.25)
+         {
+            snapshot_due = true;
+         }
+      }
+      if (snapshot_due)
+      {
+         state_count = point_count;
+         state_frames = loop_frames;
+         if (is_recording)
+         {
+            state_count = last_motion_point_count + TRIM_TAIL_POINTS;
+            if (state_count > point_count)
+            {
+               state_count = point_count;
+            }
+            state_frames = last_motion_frame + (TRIM_TAIL_SECONDS * EC.samplerate.f32).i32;
+            if (state_frames > record_frames)
+            {
+               state_frames = record_frames;
+            }
+         }
+         state_index = 0;
+         while (state_index < MAX_SAMPLES)
+         {
+            snapshot[state_index] = state_index < state_count ? buffer[state_index] : 0.0;
+            state_index = state_index + 1;
+         }
+         snapshot[MAX_SAMPLES] = 1.0;
+         snapshot[MAX_SAMPLES + 1] = state_count.f32;
+         snapshot[MAX_SAMPLES + 2] = state_frames.f32 / EC.samplerate.f32;
+         snapshot_serial = snapshot_serial + 1;
+         if (snapshot_serial >= 8388608)
+         {
+            snapshot_serial = 1;
+         }
+         state_page = 0;
+         while (state_page < PAGE_COUNT)
+         {
+            state_offset = state_page * PAGE_POINTS;
+            state_index = 0;
+            while (state_index < PAGE_POINTS)
+            {
+               packet[state_index] = snapshot[state_offset + state_index];
+               state_index = state_index + 1;
+            }
+            packet[250] = snapshot[MAX_SAMPLES];
+            packet[251] = snapshot[MAX_SAMPLES + 1];
+            packet[252] = snapshot[MAX_SAMPLES + 2];
+            packet[253] = snapshot_serial.f32;
+            send saved[state_page] packet;
+            state_page = state_page + 1;
+         }
+         snapshot_due = false;
+         snapshot_frames = 0;
+      }
+   }
+}

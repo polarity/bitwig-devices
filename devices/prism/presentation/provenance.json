@@ -1,0 +1,15 @@
+{
+  "scope": "Cropped Bitwig screenshot of the captured build and state. It does not establish host acceptance.",
+  "kind": "screenshot",
+  "sourceCapture": "prism-613/prism-panel-visible.png",
+  "sourceCaptureSha256": "fcf830852d25c4993a8cb6d487b30bdfcf57af522a12b801d66d91ec48cd0b32",
+  "crop": [
+    486,
+    957,
+    1352,
+    1328
+  ],
+  "pngSha256": "3e068362d1fc6771bcf400571306cdeb14fa850aa6339b3d7e00e885573b8003",
+  "bitwigVersion": "6.1.3",
+  "artifactSha256": "0266006c1c1381d443c463f1063a2150880b7dfa78e1edbbcdc41b889b904690"
+}

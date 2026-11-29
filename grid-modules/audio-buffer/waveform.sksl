@@ -1,0 +1,92 @@
+uniform float4 audioLow;
+// Smoothed phase, curl, drift and peak presence. Playback rotates phase and curl.
+uniform float4 audioMedium;
+
+float peakAt(float column) {
+    float group = floor(column / 6.0);
+    float encoded = group < 1.0 ? audioLow.x : (group < 2.0 ? audioLow.y : mod(audioLow.z, 65536.0));
+    return mod(floor(encoded / pow(16.0, mod(column, 6.0))), 16.0) / 15.0;
+}
+
+half3 panelColor(float2 panel) {
+    half3 gray = mix(half3(0.259, 0.263, 0.267), half3(0.157, 0.164, 0.173), half(panel.y));
+    float presence = smoothstep(0.0, 0.32, audioMedium.w);
+    if (presence == 0.0)
+        return gray;
+
+    float phase = audioMedium.x;
+    float curl = audioMedium.y;
+    float drift = audioMedium.z;
+    float2 p = panel;
+    float field = 4.85 * p.x - 0.79 * p.y + 0.22 * drift;
+    field += 0.76 * sin(5.8 * p.y + 2.4 * p.x + phase);
+    field += 0.37 * sin(12.4 * p.y - 3.8 * p.x + curl);
+    field += 0.17 * sin(19.0 * p.y + 5.5 * p.x - phase);
+
+    // The level sets of the warped field become long, irregular strands.
+    float strand = floor(field + 0.5);
+    float distance = field - strand;
+    float aa = clamp(5.0 / iResolution.x, 0.005, 0.04);
+    float line = 1.0 - smoothstep(0.008, 0.008 + aa, abs(distance));
+    float rim = 1.0 - smoothstep(0.006, 0.006 + aa, abs(distance - 0.076));
+    float halo = 1.0 - smoothstep(0.030, 0.30, abs(distance - 0.040));
+    half warmth = half(0.5 + 0.5 * sin(strand * 1.91 + curl));
+    half3 ink = mix(half3(0.087, 0.149, 0.165), half3(0.171, 0.113, 0.074), warmth);
+    float legibility = mix(0.54, 1.0, smoothstep(0.30, 0.50, p.y));
+    return gray + ink * half(presence * legibility * (line * 0.89 + rim * 0.32 + halo * 0.61));
+}
+
+half3 waveformColor(float2 p, half3 color) {
+    float metadata = floor(abs(audioLow.w));
+    bool recording = metadata >= 8388608.0;
+    float bounds = mod(metadata, 8388608.0);
+    float start = mod(bounds, 128.0) / 127.0;
+    float end = mod(floor(bounds / 128.0), 128.0) / 127.0;
+    float seconds = floor(bounds / 16384.0) * 0.1;
+    float headCode = floor(audioLow.z / 65536.0);
+    float head = (headCode - 1.0) / 254.0;
+    float x = clamp((p.x - 0.04) / 0.92, 0.0, 1.0);
+    float column = min(floor(x * 16.0), 15.0);
+    float level = peakAt(column);
+    float lineWidth = 1.0 / max(iResolution.x * (42.0 / 71.0) * 0.92, 1.0);
+    bool inPlot = p.x >= 0.04 && p.x <= 0.96;
+    bool showsLoop = !recording && seconds > 0.0;
+    bool inLoop = showsLoop && x >= start && x <= end;
+
+    if (inPlot && p.y >= 0.06 && p.y <= 0.81) {
+        if (inLoop)
+            color = half3(0.15, 0.105, 0.073);
+        if (abs(p.y - 0.44) < 0.008)
+            color = half3(0.24, 0.26, 0.27);
+        if (seconds > 0.0 && level > 0.0 && abs(p.y - 0.44) < level * 0.31 &&
+            abs(fract(x * 16.0) - 0.5) < 0.37)
+            color = inLoop ? half3(0.88, 0.55, 0.30) : half3(0.49, 0.58, 0.62);
+        if (showsLoop && min(abs(x - start), abs(x - end)) <= lineWidth * 0.70)
+            color = half3(0.96, 0.67, 0.37);
+        if (headCode > 0.0 && abs(x - head) <= lineWidth)
+            color = recording ? half3(1.0, 0.34, 0.29) : half3(0.88, 0.94, 0.97);
+    }
+    if (inPlot && p.y >= 0.87 && p.y <= 0.94) {
+        color = half3(0.22, 0.24, 0.25);
+        if (seconds > 0.0 && x <= seconds / 30.0)
+            color = recording ? half3(0.89, 0.34, 0.30) : half3(0.88, 0.55, 0.30);
+    }
+    return color;
+}
+
+half4 main(float2 pixel) {
+    float2 panel = pixel / iResolution.xy;
+    float2 grid = panel * float2(71.0, 35.0);
+    // Keep the detailed display in the original 42-by-17-unit inset.
+    float2 p = (grid - float2(26.0, 15.0)) / float2(42.0, 17.0);
+    half3 color;
+    if (p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0)
+        color = waveformColor(p, half3(0.075, 0.081, 0.087));
+    else
+        color = panelColor(panel);
+
+    float grain = fract(sin(dot(floor(pixel), float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    float2 corner = max(abs(grid - float2(35.5, 17.5)) - float2(33.7, 15.7), 0.0);
+    half opacity = half(1.0 - smoothstep(1.0, 1.65, length(corner)));
+    return half4((color + half3(grain * 0.020)) * opacity, opacity);
+}

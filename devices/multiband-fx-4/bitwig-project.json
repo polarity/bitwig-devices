@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.multiband-fx-4",
+  "name": "Multiband FX-4",
+  "surface": "device",
+  "target": {
+    "bitwigVersion": "6.1.3",
+    "platform": "windows-x86_64"
+  },
+  "identity": {
+    "uuid": "be4327d7-b7fd-5d2a-ba08-1c2fa08ba3cc",
+    "creator": "Polarity",
+    "category": "Container"
+  },
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Splits audio into four adjustable bands, each with its own device chain, and shows the band spectra. Optional linear-phase crossover.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": [
+      "crossover.nitro",
+      "sum.nitro",
+      "dry_sum.nitro"
+    ]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": [
+      "python",
+      "-m",
+      "devices.multiband-fx-4.build",
+      "--output",
+      "{output}"
+    ]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Multiband FX-4.bwdevice",
+    "libraryPath": "Extension Manager/be4327d7-b7fd-5d2a-ba08-1c2fa08ba3cc.bwdevice"
+  },
+  "preflight": {
+    "profile": "source-document"
+  }
+}

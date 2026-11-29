@@ -1,0 +1,14 @@
+component SonogramSplitPair
+{
+    audio_inport f32 pair;
+    audio_outport f32 lower;
+    audio_outport f32 upper;
+
+    process
+    {
+        i32 word = fabs(pair).i32 - 1;
+        f32 sign = pair < 0.0 ? -1.0 : 1.0;
+        lower = pair == 0.0 ? 0.0 : sign * (1 + word % 4096).f32;
+        upper = pair == 0.0 ? 0.0 : sign * (1 + word / 4096).f32;
+    }
+}

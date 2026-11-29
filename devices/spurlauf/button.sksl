@@ -1,0 +1,35 @@
+float lineDistance(float2 p, float2 a, float2 b) {
+    float2 span = b - a;
+    return length(p - a - span * clamp(dot(p - a, span) / dot(span, span), 0.0, 1.0));
+}
+
+half4 main(float2 coord) {
+    float2 halfSize = iResolution.xy * .5;
+    float2 p = coord - halfSize;
+    float2 inset = style == 0 ? float2(0.0, max(0.0, halfSize.y - 12.0)) : float2(0.0);
+    float2 face = halfSize - inset - .5;
+    float radius = style == 1 && p.x > 0.0 ? 0.0 : 4.0;
+    float2 q = abs(p) - (face - radius);
+    float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float opacity = 1.0 - smoothstep(-.55, .55, edge);
+    float3 base = float3(.106,.118,.196);
+    float3 fill = mix(base, accent, active ? .29 : (style == 1 ? .14 : .035));
+    float3 rim = mix(float3(.255,.271,.396), accent, active ? .92 : (style == 2 ? .39 : .12));
+    float frame = smoothstep(-1.5, -.45, edge);
+    if (style == 1 && p.x > face.x - 1.5 && abs(p.y) < face.y - 1.6) frame = 0.0;
+    float3 color = mix(fill, rim, frame);
+    if (style == 2) {
+        // Symmetric geometry keeps the arrow optically centred at every scale.
+        float shaft = lineDistance(p, float2(-4.0,0.0), float2(4.0,0.0));
+        float right = min(lineDistance(p, float2(1.0,-2.2), float2(4.0,0.0)),
+                          lineDistance(p, float2(1.0,2.2), float2(4.0,0.0)));
+        float left = min(lineDistance(p, float2(-1.0,-2.2), float2(-4.0,0.0)),
+                         lineDistance(p, float2(-1.0,2.2), float2(-4.0,0.0)));
+        float arrowEdge = min(shaft, arrow == 0 ? right : (arrow == 1 ? left : min(left,right)));
+        color = mix(color, accent, 1.0 - smoothstep(.35,1.05,arrowEdge));
+        float y = (72.0+24.0*float(row) + 20.0*coord.y/iResolution.y)/212.0;
+        float3 caseColor = mix(float3(.110,.110,.192), float3(.067,.075,.122), y);
+        return half4(mix(caseColor,color,opacity),1);
+    }
+    return half4(color * opacity, opacity);
+}

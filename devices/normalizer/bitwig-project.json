@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.normalizer",
+  "name": "Normalizer",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "352e23c1-a182-595f-b474-411560046d37",
+    "creator": "Polarity",
+    "category": "Audio FX"
+  },
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Measures short-term loudness and applies one-shot gain correction to a LUFS target, with an optional hard clipper.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": ["gain_clipper.nitro", "loudness_controller.nitro", "trigger_counter.nitro", "panel_state.nitro"],
+    "sksl": ["panel.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/../../scripts/editor_adapter.py", "--workspace", "{workspace}", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Normalizer.bwdevice",
+    "libraryPath": "My Devices/Normalizer.bwdevice"
+  },
+  "preflight": {
+    "profile":"bitwig-6.1.3-hybrid",
+    "audioInputRoute":"normalizer-direct-audio-proxy",
+    "requiredAudioInputSourceClassId":154,
+    "requiredProxyInputCount":2,
+    "requireSkiaCompiler":true,
+    "nitroComponents":[
+      {"source":"gain_clipper.nitro","componentName":"gain_clipper","instances":1,"expectedInputs":5,"expectedOutputs":2,"expectedAudioOutputs":2,"maxDrawingVectors":0},
+      {"source":"loudness_controller.nitro","componentName":"loudness_controller","instances":1,"expectedInputs":5,"expectedOutputs":6,"expectedAudioOutputs":3,"maxDrawingVectors":0,"isMainAudio":true},
+      {"source":"trigger_counter.nitro","componentName":"trigger_counter","instances":2,"expectedInputs":1,"expectedOutputs":1,"expectedAudioOutputs":0,"maxDrawingVectors":0},
+      {"source":"panel_state.nitro","componentName":"panel_state","instances":1,"expectedInputs":5,"expectedOutputs":2,"expectedAudioOutputs":2,"maxDrawingVectors":2}
+    ],
+    "recallSafety": {
+      "canary":"runtime_magic",
+      "arrays":[
+        {"name":"shelf_s1","initialization":"explicit-clear"},
+        {"name":"shelf_s2","initialization":"explicit-clear"},
+        {"name":"rlb_s1","initialization":"explicit-clear"},
+        {"name":"rlb_s2","initialization":"explicit-clear"},
+        {"name":"energy_blocks","initialization":"explicit-clear","requiredBeforeFirstAccess":["write_index < 0 || write_index >= WINDOW_BLOCKS","valid_blocks < 0 || valid_blocks > WINDOW_BLOCKS"]}
+      ]
+    }
+  }
+}

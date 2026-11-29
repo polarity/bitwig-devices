@@ -1,0 +1,12 @@
+// Pack Gesture Loop's scalar state into the two drawing uniform vectors.
+component gesture_loop_panel {
+    audio_inport f32 recording;
+    audio_inport f32 level;
+    audio_outport f32<4> ui_state;
+    audio_outport f32<4> ui_level;
+
+    process {
+        ui_state = <recording, 0.0, 0.0, 0.0>;
+        ui_level = <level, 0.0, 0.0, 0.0>;
+    }
+}

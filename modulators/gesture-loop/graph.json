@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "id": "macro",
+      "type": "bipolar_toggleable_decimal_value_atom",
+      "class": "bipolar_toggleable_decimal_value_atom",
+      "x": 152,
+      "y": 130,
+      "ports": [
+        {
+          "id": "out0",
+          "direction": "out",
+          "kind": "audio"
+        }
+      ],
+      "properties": {
+        "title": "VALUE",
+        "isPolyphonic": false
+      }
+    },
+    {
+      "id": "record",
+      "type": "trigger_atom",
+      "class": "trigger_atom",
+      "x": 374,
+      "y": 91,
+      "ports": [
+        {
+          "id": "out0",
+          "direction": "out",
+          "kind": "event"
+        }
+      ],
+      "properties": {
+        "title": "Record",
+        "shortLabel": "REC",
+        "isPolyphonic": false
+      }
+    },
+    {
+      "id": "clear",
+      "type": "trigger_atom",
+      "class": "trigger_atom",
+      "x": 415,
+      "y": -86,
+      "ports": [
+        {
+          "id": "out0",
+          "direction": "out",
+          "kind": "event"
+        }
+      ],
+      "properties": {
+        "title": "Clear",
+        "shortLabel": "Clear",
+        "isPolyphonic": false
+      }
+    },
+    {
+      "id": "gesture-loop",
+      "type": "nitro_atom",
+      "class": "nitro_atom",
+      "x": 490,
+      "y": 356,
+      "ports": [
+        {
+          "id": "in0",
+          "direction": "in",
+          "kind": "audio",
+          "name": "control"
+        },
+        {
+          "id": "in1",
+          "direction": "in",
+          "kind": "event",
+          "name": "record"
+        },
+        {
+          "id": "in2",
+          "direction": "in",
+          "kind": "event",
+          "name": "clear"
+        },
+        {
+          "id": "in3",
+          "direction": "in",
+          "kind": "value",
+          "name": "restore",
+          "count": 60
+        },
+        {
+          "id": "out0",
+          "direction": "out",
+          "kind": "audio",
+          "name": "out"
+        },
+        {
+          "id": "out1",
+          "direction": "out",
+          "kind": "audio",
+          "name": "recording"
+        },
+        {
+          "id": "out2",
+          "direction": "out",
+          "kind": "event",
+          "name": "saved",
+          "count": 60
+        }
+      ],
+      "properties": {
+        "title": "Gesture Loop",
+        "hasNitroCode": true,
+        "isPolyphonic": false
+      }
+    },
+    {
+      "id": "recording-state",
+      "type": "data_array_component",
+      "class": "data_array_component",
+      "x": 660,
+      "y": 440,
+      "ports": [
+        {"id": "in0", "direction": "in", "kind": "event"},
+        {"id": "out0", "direction": "out", "kind": "value"}
+      ],
+      "properties": {"isPolyphonic": false, "pageCount": 60, "pageSize": 256,
+        "presetIdentifierPrefix": "GESTURE_LOOP_RECORDING_V1_"}
+    },
+    {
+      "id": "panel-state",
+      "type": "nitro_atom",
+      "class": "nitro_atom",
+      "x": 775,
+      "y": 88,
+      "ports": [
+        {
+          "id": "in0",
+          "direction": "in",
+          "kind": "audio",
+          "name": "recording"
+        },
+        {
+          "id": "in1",
+          "direction": "in",
+          "kind": "audio",
+          "name": "level"
+        },
+        {
+          "id": "out0",
+          "direction": "out",
+          "kind": "audio",
+          "name": "ui_state"
+        },
+        {
+          "id": "out1",
+          "direction": "out",
+          "kind": "audio",
+          "name": "ui_level"
+        }
+      ],
+      "properties": {
+        "title": "Panel State",
+        "hasNitroCode": true,
+        "isPolyphonic": false
+      }
+    },
+    {
+      "id": "panel-drawing",
+      "type": "drawing_atom",
+      "class": "drawing_atom",
+      "x": 995,
+      "y": 88,
+      "ports": [
+        {
+          "id": "in0",
+          "direction": "in",
+          "kind": "audio"
+        },
+        {
+          "id": "in1",
+          "direction": "in",
+          "kind": "audio"
+        }
+      ],
+      "properties": {
+        "title": "Drawing",
+        "isPolyphonic": false
+      }
+    },
+    {
+      "id": "modulation-source",
+      "type": "modulation_source",
+      "class": "associated_modulation_source",
+      "x": 136,
+      "y": 268,
+      "ports": [
+        {
+          "id": "in0",
+          "direction": "in",
+          "kind": "audio"
+        }
+      ],
+      "properties": {
+        "title": "SOURCE",
+        "isPolyphonic": false
+      }
+    }
+  ],
+  "connections": [
+    {"from": "gesture-loop.out2", "to": "recording-state.in0"},
+    {"from": "recording-state.out0", "to": "gesture-loop.in3"},
+    {
+      "from": "macro.out0",
+      "to": "gesture-loop.in0"
+    },
+    {
+      "from": "record.out0",
+      "to": "gesture-loop.in1"
+    },
+    {
+      "from": "clear.out0",
+      "to": "gesture-loop.in2"
+    },
+    {
+      "from": "gesture-loop.out0",
+      "to": "modulation-source.in0"
+    },
+    {
+      "from": "gesture-loop.out1",
+      "to": "panel-state.in0"
+    },
+    {
+      "from": "gesture-loop.out0",
+      "to": "panel-state.in1"
+    },
+    {
+      "from": "panel-state.out0",
+      "to": "panel-drawing.in0"
+    },
+    {
+      "from": "panel-state.out1",
+      "to": "panel-drawing.in1"
+    }
+  ],
+  "rootChildren": [
+    "macro",
+    "record",
+    "clear",
+    "gesture-loop",
+    "recording-state",
+    "panel-state",
+    "panel-drawing",
+    "modulation-source"
+  ]
+}

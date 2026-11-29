@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://polarity.me/schemas/bitwig-gui-editor/project-v1.json",
+  "title": "Bitwig GUI Editor project",
+  "type": "object",
+  "required": ["schemaVersion", "projectId", "name", "surface", "target", "identity", "presentation", "sources", "adapter", "output"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "projectId": {"type": "string", "minLength": 1},
+    "name": {"type": "string", "minLength": 1},
+    "surface": {"enum": ["device", "modulator", "grid-module"]},
+    "target": {
+      "type": "object",
+      "required": ["bitwigVersion", "platform"],
+      "properties": {
+        "bitwigVersion": {"type": "string", "minLength": 1},
+        "platform": {"enum": ["windows-x86_64", "macos-arm64", "macos", "linux-x86_64"]}
+      },
+      "additionalProperties": false
+    },
+    "identity": {
+      "type": "object",
+      "required": ["uuid", "category"],
+      "properties": {
+        "uuid": {"type": "string", "format": "uuid"},
+        "creator": {"type": "string"},
+        "category": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "presentation": {
+      "type": "object",
+      "description": "Catalog presentation consumed by the Extension Manager and its package exporter.",
+      "required": ["type", "description"],
+      "properties": {
+        "type": {"enum": ["instrument", "audio-fx", "note-fx", "note-generator", "modulator", "grid-module"]},
+        "description": {"type": "string", "minLength": 20, "maxLength": 400},
+        "preview": {
+          "type": "object",
+          "required": ["path", "kind"],
+          "properties": {
+            "path": {"type": "string", "pattern": "^(?![A-Za-z]:|/|.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+\\.png$"},
+            "kind": {"enum": ["screenshot", "panel-preview"]}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "preflight": {
+      "type": "object",
+      "description": "Version-bound offline preflight profile; see docs/DEVICE-PREFLIGHT.md.",
+      "properties": {
+        "requirePolyphonic": {"type": "boolean", "description": "Require the mapped exact-version polyphonic compiler specialization as well as mono semantics."},
+        "dspTest": {"type": "string", "pattern": "^test_[A-Za-z0-9_]+\\.py$", "description": "Source-document DSP unittest file in tests/ that consumes verified Nitro LLVM."},
+        "coldRecallTest": {"type": "string", "pattern": "^test_[A-Za-z0-9_]+\\.py$", "description": "ColdRecallTestMixin suite in tests/; requires exact-version LLVM verification and all shared scenarios without skips, on every surface."}
+      }
+    },
+    "sources": {
+      "type": "object",
+      "required": ["nitro"],
+      "properties": {
+        "panel": {"type": "string"},
+        "graph": {"type": "string"},
+        "help": {"type": "string", "pattern": "^(?![A-Za-z]:|/|.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+\\.properties$"},
+        "nitro": {"type": "array", "items": {"type": "string"}},
+        "nitroStorage": {
+          "const": "embedded-source",
+          "description": "Storage for original Nitro atoms. Omit for existing builders that keep their established format."
+        },
+        "sksl": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(?![A-Za-z]:|/|.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+\\.sksl$"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "adapter": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {"enum": ["legacy-device", "external-builder", "current-document-cli", "preview-only"]},
+        "argv": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "required": ["path", "libraryPath"],
+      "properties": {
+        "path": {"type": "string"},
+        "libraryPath": {"type": "string"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

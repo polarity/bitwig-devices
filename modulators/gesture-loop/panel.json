@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "width": 17,
+  "height": 17,
+  "items": [
+    {
+      "id": "mapping",
+      "type": "mapping-source",
+      "x": 12,
+      "y": 13,
+      "width": 5,
+      "height": 3,
+      "modelRef": "modulation-source",
+      "properties": {
+        "visible": true,
+        "title": ""
+      }
+    },
+    {
+      "id": "label",
+      "type": "text-field",
+      "x": 0,
+      "y": 0,
+      "width": 17,
+      "height": 4,
+      "modelRef": "label",
+      "properties": {
+        "visible": true,
+        "title": ""
+      }
+    },
+    {
+      "id": "bipolar",
+      "type": "toggle",
+      "x": 13,
+      "y": 9,
+      "width": 3,
+      "height": 3,
+      "modelRef": "bipolar",
+      "properties": {
+        "visible": true,
+        "title": ""
+      }
+    },
+    {
+      "id": "macro",
+      "type": "knob",
+      "x": 5,
+      "y": 9,
+      "width": 7,
+      "height": 7,
+      "modelRef": "macro",
+      "properties": {
+        "visible": true,
+        "title": ""
+      }
+    },
+    {
+      "id": "record",
+      "type": "trigger",
+      "x": 1,
+      "y": 9,
+      "width": 3,
+      "height": 3,
+      "modelRef": "record",
+      "properties": {
+        "visible": true,
+        "title": ""
+      }
+    },
+    {
+      "id": "clear",
+      "type": "trigger",
+      "x": 1,
+      "y": 13,
+      "width": 3,
+      "height": 3,
+      "modelRef": "clear",
+      "properties": {
+        "visible": true,
+        "title": ""
+      }
+    },
+    {
+      "id": "bipolar-icon",
+      "type": "image",
+      "x": 13,
+      "y": 9,
+      "width": 3,
+      "height": 3,
+      "modelRef": null,
+      "properties": {
+        "visible": true,
+        "icon": "plus-minus"
+      }
+    },
+    {
+      "id": "surface",
+      "type": "drawing-surface",
+      "x": 0,
+      "y": 4,
+      "width": 17,
+      "height": 13,
+      "modelRef": "panel-drawing",
+      "properties": {
+        "visible": true,
+        "source": "panel.sksl",
+        "display": {
+          "x": 1,
+          "y": 5,
+          "width": 15,
+          "height": 3
+        }
+      }
+    }
+  ]
+}

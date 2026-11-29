@@ -1,0 +1,15 @@
+component orbit_trigger_counter
+{
+    i32 count = 1;
+    value_outport i32 strike_count = 1;
+
+    event_inport void strike
+    {
+        count++;
+        send strike_count count;
+    }
+
+    process
+    {
+    }
+}

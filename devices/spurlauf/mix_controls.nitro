@@ -1,0 +1,21 @@
+component SpurlaufMixControls
+{
+    audio_inport f32 a_pan;
+    audio_inport f32 a_fade;
+    audio_inport f32 b_pan;
+    audio_inport f32 b_fade;
+    audio_inport f32 c_pan;
+    audio_inport f32 c_fade;
+    audio_inport f32 d_pan;
+    audio_inport f32 d_fade;
+    audio_outport f32<4> packet;
+
+    f32 pack(f32 pan, f32 fade)
+    {
+        return floor((fmax(-100, fmin(100, pan)) + 100.0) * 10.0 + 0.5) + 2048.0 * floor(fmax(0, fmin(50, fade)) * 10.0 + 0.5);
+    }
+    process
+    {
+        packet = <pack(a_pan, a_fade), pack(b_pan, b_fade), pack(c_pan, c_fade), pack(d_pan, d_fade)>;
+    }
+}

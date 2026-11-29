@@ -1,0 +1,53 @@
+// Pack 24 integer MIDI values into eight exact 21-bit words.
+component step_value_pack
+{
+   audio_inport f32 pitch_01;
+   audio_inport f32 pitch_02;
+   audio_inport f32 pitch_03;
+   audio_inport f32 pitch_04;
+   audio_inport f32 pitch_05;
+   audio_inport f32 pitch_06;
+   audio_inport f32 pitch_07;
+   audio_inport f32 pitch_08;
+   audio_inport f32 pitch_09;
+   audio_inport f32 pitch_10;
+   audio_inport f32 pitch_11;
+   audio_inport f32 pitch_12;
+   audio_inport f32 pitch_13;
+   audio_inport f32 pitch_14;
+   audio_inport f32 pitch_15;
+   audio_inport f32 pitch_16;
+   audio_inport f32 velocity_01;
+   audio_inport f32 velocity_02;
+   audio_inport f32 velocity_03;
+   audio_inport f32 velocity_04;
+   audio_inport f32 velocity_05;
+   audio_inport f32 velocity_06;
+   audio_inport f32 velocity_07;
+   audio_inport f32 velocity_08;
+
+   audio_outport f32<4> packed_a;
+   audio_outport f32<4> packed_b;
+
+   f32 midi_value(f32 value)
+   {
+      return floor(fmin(fmax(value, 0.0), 127.0) + 0.5);
+   }
+
+   f32 pack(f32 low, f32 middle, f32 high)
+   {
+      return midi_value(low) + 128.0 * midi_value(middle) + 16384.0 * midi_value(high);
+   }
+
+   process
+   {
+      packed_a[0] = pack(pitch_01, pitch_02, pitch_03);
+      packed_a[1] = pack(pitch_04, pitch_05, pitch_06);
+      packed_a[2] = pack(pitch_07, pitch_08, pitch_09);
+      packed_a[3] = pack(pitch_10, pitch_11, pitch_12);
+      packed_b[0] = pack(pitch_13, pitch_14, pitch_15);
+      packed_b[1] = pack(pitch_16, velocity_01, velocity_02);
+      packed_b[2] = pack(velocity_03, velocity_04, velocity_05);
+      packed_b[3] = pack(velocity_06, velocity_07, velocity_08);
+   }
+}

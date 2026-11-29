@@ -1,0 +1,25 @@
+component SpurlaufQuickControls
+{
+    audio_inport f32 a_level;
+    audio_inport f32 b_level;
+    audio_inport f32 c_level;
+    audio_inport f32 d_level;
+    audio_inport f32 a_pan;
+    audio_inport f32 b_pan;
+    audio_inport f32 c_pan;
+    audio_inport f32 d_pan;
+    audio_inport f32 a_pitch;
+    audio_inport f32 b_pitch;
+    audio_inport f32 c_pitch;
+    audio_inport f32 d_pitch;
+    audio_outport f32<4> levels;
+    audio_outport f32<4> pans;
+    audio_outport f32<4> pitches;
+
+    process
+    {
+        levels = <a_level, b_level, c_level, d_level>;
+        pans = <a_pan, b_pan, c_pan, d_pan>;
+        pitches = <a_pitch, b_pitch, c_pitch, d_pitch>;
+    }
+}

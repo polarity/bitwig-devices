@@ -1,0 +1,545 @@
+// Orbit resonator DSP.
+//
+// Copyright 2015 Emilie Gillet
+// Copyright 2026 Robert Agthe
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+//
+// This is an original Nitro adaptation of the public Rings/stmlib algorithms.
+// It is not firmware and is not endorsed by Mutable Instruments. Fixed 48 kHz
+// and 24-sample assumptions were replaced by EC.samplerate and a 2 kHz control
+// cadence. Hidden models, reverb mode, hardware CV paths, and calibration code
+// are intentionally omitted.
+
+component orbit_v1
+{
+    audio_inport f32<2> in_lr;
+    // Current Bitwig decimal parameter atoms expose audio-rate scalar ports.
+    // They are persistent host value controls even though the compiled Nitro
+    // ABI names these five continuous inputs audio_inport.
+    audio_inport f32 frequency_note = 48.0;
+    audio_inport f32 structure = 0.25;
+    audio_inport f32 brightness = 0.5;
+    audio_inport f32 damping = 0.5;
+    audio_inport f32 position = 0.5;
+    value_inport i32 model = 0;
+    value_inport i32 polyphony = 0;
+    value_inport i32 strike_count = 1;
+
+    audio_outport f32<2> out_lr;
+
+    const f32 PI = 3.141592653589793;
+    const f32 LOG_TWO = 0.6931471805599453;
+    const i32 MAX_VOICES = 4;
+    const i32 MAX_MODES = 64;
+    const i32 MAX_STRINGS = 8;
+    // MIDI note 12 is 16.35 Hz (61.2 ms). The guard also covers Hermite taps.
+    const i32 MAX_DELAY = 63 * EC.samplerate / 1000 + 16;
+
+    // Mutable scalar state is deliberately placed before all large arrays.
+    i32 runtime_magic = 0;
+    i32 state_canary = 0;
+    i32 control_countdown = 0;
+    i32 active_voice = 0;
+    i32 previous_strike_count = 1;
+    i32 previous_model = 0;
+    i32 previous_polyphony = 0;
+    i32 onset_inhibit = 0;
+    i32 rng_state = 33;
+    f32 smooth_note = 48.0;
+    f32 smooth_structure = 0.25;
+    f32 smooth_brightness = 0.5;
+    f32 smooth_damping = 0.5;
+    f32 smooth_position = 0.5;
+    f32 onset_fast = 0.0;
+    f32 onset_slow = 0.0;
+    f32 onset_previous = 0.0;
+    f32 limiter_gain = 1.0;
+
+    i32[MAX_VOICES] pluck_remaining;
+    f32[MAX_VOICES] voice_note;
+    f32[MAX_VOICES] excitation_lp;
+    f32[MAX_VOICES] excitation_dc_in;
+    f32[MAX_VOICES] excitation_dc_out;
+
+    f32[MAX_VOICES * MAX_MODES] modal_low;
+    f32[MAX_VOICES * MAX_MODES] modal_band;
+    f32[MAX_MODES] modal_frequency;
+    f32[MAX_MODES] modal_coefficient;
+    f32[MAX_MODES] modal_damping;
+    f32[MAX_MODES] modal_amplitude;
+
+    i32[MAX_STRINGS] string_write;
+    i32[MAX_STRINGS] string_filled;
+    f32[MAX_STRINGS] string_delay;
+    f32[MAX_STRINGS] string_lowpass;
+    f32[MAX_STRINGS] string_dispersion;
+    f32[MAX_STRINGS] string_curve;
+    f32[MAX_STRINGS] string_previous;
+    // This array is intentionally not zero-initialized. string_filled guards
+    // every read until the addressed region has been written.
+    // A samplerate-sized delay store is a frame array, not a SIMD/vector
+    // type.  Using f32[...] here parses and roundtrips offline, but Bitwig's
+    // live Nitro semantic pass recurses while resolving the samplerate-sized
+    // vector and then reports cascading undeclared-port errors.
+    f32<>[MAX_STRINGS * MAX_DELAY] string_buffer;
+
+    f32 clamp01(f32 value)
+    {
+        return fmax(0.0, fmin(1.0, value));
+    }
+
+    f32 midiHz(f32 note)
+    {
+        return 440.0 * exp(LOG_TWO * (note - 69.0) / 12.0);
+    }
+
+    f32 nextNoise()
+    {
+        rng_state = rng_state * 1664525 + 1013904223;
+        f32 value = rng_state.f32 * 0.0000000004656612873;
+        value -= floor(value);
+        return value * 2.0 - 1.0;
+    }
+
+    i32 selectedVoices(i32 polyphony_value)
+    {
+        i32 voices = 1;
+        if (polyphony_value == 1)
+            voices = 2;
+        else if (polyphony_value >= 2)
+            voices = 4;
+        return voices;
+    }
+
+    i32 modalResolution(i32 voices)
+    {
+        return 64 / voices - 4;
+    }
+
+    i32 wrapDelay(i32 index)
+    {
+        while (index < 0)
+            index += MAX_DELAY;
+        while (index >= MAX_DELAY)
+            index -= MAX_DELAY;
+        return index;
+    }
+
+    f32 delayAt(i32 line, i32 index)
+    {
+        return string_buffer[line * MAX_DELAY + wrapDelay(index)][0];
+    }
+
+    f32 readHermite(i32 line, f32 delay)
+    {
+        if (string_filled[line] < delay.i32 + 4)
+            return 0.0;
+        f32 read_position = string_write[line].f32 - delay;
+        while (read_position < 0.0)
+            read_position += MAX_DELAY.f32;
+        i32 base = floor(read_position).i32;
+        f32 phase = read_position - floor(read_position);
+        f32 ym1 = delayAt(line, base - 1);
+        f32 y0 = delayAt(line, base);
+        f32 y1 = delayAt(line, base + 1);
+        f32 y2 = delayAt(line, base + 2);
+        f32 c0 = y0;
+        f32 c1 = 0.5 * (y1 - ym1);
+        f32 c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+        f32 c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
+        return ((c3 * phase + c2) * phase + c1) * phase + c0;
+    }
+
+    void writeDelay(i32 line, f32 value)
+    {
+        string_buffer[line * MAX_DELAY + string_write[line]][0] = value;
+        string_write[line]++;
+        if (string_write[line] >= MAX_DELAY)
+            string_write[line] = 0;
+        if (string_filled[line] < MAX_DELAY)
+            string_filled[line]++;
+    }
+
+    f32 sympatheticInterval(i32 string_index, i32 count, f32 amount)
+    {
+        f32 interval = 0.0;
+        if (string_index == 0)
+            interval = -12.0;
+        else if (string_index == 1)
+            interval = 0.0;
+        else if (string_index == 2)
+            interval = 7.01955;
+        else if (string_index == 3)
+            interval = 12.0;
+        else if (string_index == 4)
+            interval = 19.01955;
+        else if (string_index == 5)
+            interval = 24.0;
+        else if (string_index == 6)
+            interval = 0.013;
+        else
+            interval = 12.017;
+        f32 unison = string_index == 0 ? -12.0 : string_index.f32 * 0.011;
+        f32 shaped = amount * amount * (3.0 - 2.0 * amount);
+        return unison + shaped * (interval - unison);
+    }
+
+    void clearEngine()
+    {
+        active_voice = 0;
+        onset_inhibit = 0;
+        onset_fast = 0.0;
+        onset_slow = 0.0;
+        onset_previous = 0.0;
+        limiter_gain = 1.0;
+        for (i32 voice = 0; voice < MAX_VOICES; ++voice)
+        {
+            pluck_remaining[voice] = 0;
+            voice_note[voice] = smooth_note + voice.f32 * 0.05;
+            excitation_lp[voice] = 0.0;
+            excitation_dc_in[voice] = 0.0;
+            excitation_dc_out[voice] = 0.0;
+        }
+        for (i32 index = 0; index < MAX_VOICES * MAX_MODES; ++index)
+        {
+            modal_low[index] = 0.0;
+            modal_band[index] = 0.0;
+        }
+        for (i32 line = 0; line < MAX_STRINGS; ++line)
+        {
+            string_write[line] = 0;
+            string_filled[line] = 0;
+            string_delay[line] = 4.0;
+            string_lowpass[line] = 0.0;
+            string_dispersion[line] = 0.0;
+            string_curve[line] = 0.0;
+            string_previous[line] = 0.0;
+        }
+    }
+
+    void allocateVoice(bool internal_strike, i32 polyphony_value)
+    {
+        i32 voices = selectedVoices(polyphony_value);
+        active_voice++;
+        if (active_voice >= voices)
+            active_voice = 0;
+        voice_note[active_voice] = smooth_note;
+        if (internal_strike)
+        {
+            f32 period = EC.samplerate.f32 / fmax(16.0, midiHz(smooth_note));
+            pluck_remaining[active_voice] = fmax(4.0,
+                period * (0.15 + 0.85 * smooth_position)).i32;
+        }
+    }
+
+    void updateControls(
+        f32 frequency_value,
+        f32 structure_value,
+        f32 brightness_value,
+        f32 damping_value,
+        f32 position_value,
+        i32 model_value,
+        i32 polyphony_value)
+    {
+        f32 coefficient = 1.0 - exp(-1.0 / (0.010 * 2000.0));
+        smooth_note += coefficient * (fmax(12.0, fmin(72.0, frequency_value)) - smooth_note);
+        smooth_structure += coefficient * (clamp01(structure_value) - smooth_structure);
+        smooth_brightness += coefficient * (clamp01(brightness_value) - smooth_brightness);
+        smooth_damping += coefficient * (clamp01(damping_value) - smooth_damping);
+        smooth_position += coefficient * (clamp01(position_value) - smooth_position);
+
+        f32 base_hz = midiHz(smooth_note);
+        f32 stiffness = (smooth_structure - 0.25) * 0.095;
+        if (smooth_structure < 0.25)
+            stiffness *= 0.45;
+        f32 harmonic = base_hz;
+        f32 stretch_factor = 1.0;
+        f32 q = 500.0 * exp(LOG_TWO * (smooth_damping * 13.2877 - 13.2877));
+        q = fmax(0.5, q);
+        f32 brightness_attenuation = 1.0 - smooth_structure;
+        brightness_attenuation *= brightness_attenuation;
+        brightness_attenuation *= brightness_attenuation;
+        brightness_attenuation *= brightness_attenuation;
+        f32 modal_brightness = smooth_brightness * smooth_brightness;
+        modal_brightness *= 1.0 - 0.2 * brightness_attenuation;
+        f32 q_loss = modal_brightness * (2.0 - modal_brightness) * 0.85 + 0.15;
+        f32 q_loss_rate = smooth_structure * (2.0 - smooth_structure) * 0.1;
+        for (i32 mode_index = 0; mode_index < MAX_MODES; ++mode_index)
+        {
+            f32 partial_hz = fmin(EC.samplerate.f32 * 0.49, harmonic * stretch_factor);
+            modal_frequency[mode_index] = partial_hz;
+            modal_coefficient[mode_index] = fmin(0.99,
+                2.0 * sin(PI * partial_hz / EC.samplerate.f32));
+            modal_damping[mode_index] = fmax(0.0001,
+                1.0 / (1.0 + partial_hz * q / EC.samplerate.f32));
+            modal_amplitude[mode_index] = cos(PI * smooth_position * mode_index.f32);
+            stretch_factor += stiffness;
+            if (stiffness < 0.0)
+                stiffness *= 0.93;
+            else
+                stiffness *= 0.98;
+            q_loss += q_loss_rate * (1.0 - q_loss);
+            harmonic += base_hz;
+            q *= q_loss;
+        }
+
+        i32 voices = selectedVoices(polyphony_value);
+        i32 strings_per_voice = MAX_STRINGS / voices;
+        for (i32 line = 0; line < MAX_STRINGS; ++line)
+        {
+            i32 voice = line % voices;
+            i32 local_string = line / voices;
+            f32 note = voice_note[voice];
+            if (model_value == 1)
+                note += sympatheticInterval(local_string, strings_per_voice, smooth_structure);
+            else
+                note += voice.f32 * 0.05;
+            f32 delay = EC.samplerate.f32 / fmax(16.0, midiHz(note));
+            string_delay[line] = fmax(4.0, fmin((MAX_DELAY - 4).f32, delay));
+        }
+    }
+
+    f32<2> processModalVoice(i32 voice, f32 excitation, i32 voices)
+    {
+        f32 cutoff = 20.0 * exp(LOG_TWO * smooth_brightness * 10.0);
+        f32 excitation_k = 1.0 - exp(-2.0 * PI * fmin(cutoff, EC.samplerate.f32 * 0.45) / EC.samplerate.f32);
+        excitation_lp[voice] += excitation_k * (excitation - excitation_lp[voice]);
+        f32 input = excitation_lp[voice] * 0.125;
+        f32 odd = 0.0;
+        f32 even = 0.0;
+        i32 resolution = modalResolution(voices);
+        for (i32 mode_index = 0; mode_index < resolution; ++mode_index)
+        {
+            i32 index = voice * MAX_MODES + mode_index;
+            f32 low = modal_low[index];
+            f32 band = modal_band[index];
+            f32 high = input - low - modal_damping[mode_index] * band;
+            band += modal_coefficient[mode_index] * high;
+            low += modal_coefficient[mode_index] * band;
+            modal_low[index] = low;
+            modal_band[index] = band;
+            f32 value = band * modal_amplitude[mode_index];
+            if ((mode_index & 1) == 0)
+                odd += value;
+            else
+                even += value;
+        }
+        return <odd, even>;
+    }
+
+    f32<2> processStringVoice(i32 voice, f32 excitation, i32 voices, i32 model_value)
+    {
+        f32 cutoff = 40.0 * exp(LOG_TWO * smooth_brightness * 9.0);
+        f32 excitation_k = 1.0 - exp(-2.0 * PI * fmin(cutoff, EC.samplerate.f32 * 0.45) / EC.samplerate.f32);
+        excitation_lp[voice] += excitation_k * (excitation - excitation_lp[voice]);
+        f32 source = excitation_lp[voice];
+        f32 dc = source - excitation_dc_in[voice] +
+            (1.0 - 10.0 / EC.samplerate.f32) * excitation_dc_out[voice];
+        excitation_dc_in[voice] = source;
+        excitation_dc_out[voice] = dc;
+        source = dc;
+
+        if (pluck_remaining[voice] > 0)
+        {
+            f32 noise = nextNoise();
+            f32 burst_k = 0.03 + 0.92 * smooth_brightness * smooth_brightness;
+            excitation_lp[voice] += burst_k * (noise - excitation_lp[voice]);
+            source += excitation_lp[voice] * 0.7;
+            pluck_remaining[voice]--;
+        }
+
+        f32 odd = 0.0;
+        f32 even = 0.0;
+        i32 strings_per_voice = model_value == 1 ? MAX_STRINGS / voices : 1;
+        for (i32 local_string = 0; local_string < strings_per_voice; ++local_string)
+        {
+            i32 line = voice + local_string * voices;
+            f32 delay = string_delay[line];
+            if (model_value == 2)
+            {
+                f32 dispersion = smooth_structure < 0.24
+                    ? (smooth_structure - 0.24) * 4.166
+                    : (smooth_structure > 0.26 ? (smooth_structure - 0.26) * 1.35135 : 0.0);
+                f32 noise = nextNoise();
+                f32 noise_filter = exp(LOG_TWO * (smooth_brightness - 1.0) * 4.0);
+                string_dispersion[line] += noise_filter * (noise - string_dispersion[line]);
+                f32 noise_amount = fmax(0.0, 4.0 * (dispersion - 0.75));
+                noise_amount = noise_amount * noise_amount * 0.025;
+                delay *= 1.0 + string_dispersion[line] * noise_amount -
+                    string_curve[line] * fmax(0.0, -dispersion) * fmax(0.0, -dispersion) * 0.01;
+            }
+            delay = fmax(4.0, fmin((MAX_DELAY - 4).f32, delay));
+            f32 sample = readHermite(line, delay);
+            f32 rt60 = 0.07 * exp(LOG_TWO * smooth_damping * (2.0 - smooth_damping) * 8.0);
+            f32 feedback = exp(log(0.001) * delay / fmax(1.0, rt60 * EC.samplerate.f32));
+            if (smooth_damping >= 0.95)
+                feedback += 20.0 * (smooth_damping - 0.95) * (1.0 - feedback);
+            f32 damping_cutoff = fmin(0.45,
+                midiHz(24.0 + smooth_damping * smooth_damping * 48.0 +
+                    smooth_brightness * smooth_brightness * 24.0) / EC.samplerate.f32);
+            f32 lowpass_k = 1.0 - exp(-2.0 * PI * damping_cutoff);
+            f32 injected = source;
+            if (model_value == 1 && local_string > 0)
+                injected = 0.2 * (string_previous[voice] - sample) / strings_per_voice.f32;
+            f32 next = sample * feedback + injected / sqrt((2 * strings_per_voice).f32);
+            string_lowpass[line] += lowpass_k * (next - string_lowpass[line]);
+            next = string_lowpass[line];
+            if (model_value == 2)
+            {
+                f32 bridge = fabs(sample) - 0.025;
+                string_curve[line] = fmax(0.0, 2.0 * bridge) * (sample > 0.0 ? 1.0 : -1.5);
+            }
+            writeDelay(line, next);
+            f32 tap_position = 0.5 - 0.98 * fabs(smooth_position - 0.5);
+            f32 pickup = readHermite(line, fmax(4.0, delay * tap_position));
+            string_previous[line] = sample;
+            if (voices == 1)
+            {
+                odd += sample;
+                even += pickup;
+            }
+            else if ((voice & 1) == 0)
+                odd += sample - pickup;
+            else
+                even += sample - pickup;
+        }
+        return <odd, even>;
+    }
+
+    reset
+    {
+        static_assert EC.channels == 2;
+        runtime_magic = 0;
+        state_canary = 1330795572;
+        control_countdown = 0;
+        smooth_note = 48.0;
+        smooth_structure = 0.25;
+        smooth_brightness = 0.5;
+        smooth_damping = 0.5;
+        smooth_position = 0.5;
+        previous_strike_count = 1;
+        previous_model = 0;
+        previous_polyphony = 0;
+        rng_state = 33;
+        clearEngine();
+    }
+
+    process
+    {
+        if (runtime_magic != 1330795572 || state_canary != 1330795572)
+        {
+            smooth_note = fmax(12.0, fmin(72.0, frequency_note));
+            smooth_structure = clamp01(structure);
+            smooth_brightness = clamp01(brightness);
+            smooth_damping = clamp01(damping);
+            smooth_position = clamp01(position);
+            previous_strike_count = strike_count;
+            previous_model = model;
+            previous_polyphony = polyphony;
+            rng_state = 33;
+            clearEngine();
+            runtime_magic = 1330795572;
+            state_canary = 1330795572;
+        }
+
+        if (model != previous_model || polyphony != previous_polyphony)
+        {
+            previous_model = model;
+            previous_polyphony = polyphony;
+            clearEngine();
+        }
+
+        if (control_countdown <= 0)
+        {
+            updateControls(
+                frequency_note,
+                structure,
+                brightness,
+                damping,
+                position,
+                model,
+                polyphony);
+            control_countdown = fmax(1.0, EC.samplerate.f32 / 2000.0).i32;
+        }
+        control_countdown--;
+
+        f32 input_mono = 0.5 * (in_lr[0] + in_lr[1]);
+        f32 magnitude = fabs(input_mono);
+        f32 fast_k = 1.0 - exp(-1.0 / (0.001 * EC.samplerate.f32));
+        f32 slow_k = 1.0 - exp(-1.0 / (0.050 * EC.samplerate.f32));
+        onset_fast += fast_k * (magnitude - onset_fast);
+        onset_slow += slow_k * (magnitude - onset_slow);
+        f32 novelty = fmax(0.0, onset_fast - onset_slow);
+        bool onset = novelty > 0.00003 && novelty > onset_previous && magnitude > 0.00003;
+        onset_previous = novelty;
+        if (onset_inhibit > 0)
+            onset_inhibit--;
+
+        bool manual_strike = strike_count != previous_strike_count;
+        if (manual_strike)
+        {
+            previous_strike_count = strike_count;
+            allocateVoice(true, polyphony);
+            onset_inhibit = fmax(1.0, 0.030 * EC.samplerate.f32).i32;
+        }
+        else if (onset && onset_inhibit == 0)
+        {
+            allocateVoice(false, polyphony);
+            onset_inhibit = fmax(1.0, 0.030 * EC.samplerate.f32).i32;
+        }
+
+        if (magnitude < 0.00003 && !manual_strike)
+            input_mono = 0.0;
+
+        i32 voices = selectedVoices(polyphony);
+        f32 odd = 0.0;
+        f32 even = 0.0;
+        for (i32 voice = 0; voice < voices; ++voice)
+        {
+            f32 excitation = voice == active_voice ? input_mono : 0.0;
+            if (manual_strike && voice == active_voice && model == 0)
+                excitation += 0.25 * exp(LOG_TWO * (smooth_brightness - 0.5) * 4.0);
+            f32<2> resonated = model == 0
+                ? processModalVoice(voice, excitation, voices)
+                : processStringVoice(voice, excitation, voices, model);
+            if (voices == 1)
+            {
+                odd += resonated[0];
+                even += resonated[1];
+            }
+            else if ((voice & 1) == 0)
+                odd += resonated[0] - resonated[1];
+            else
+                even += resonated[0] - resonated[1];
+        }
+
+        f32 model_gain = model == 1 ? 1.0 : 1.4;
+        odd *= model_gain;
+        even *= model_gain;
+        f32 peak = fmax(fabs(odd), fabs(even));
+        f32 target_gain = peak > 1.0 ? 1.0 / peak : 1.0;
+        f32 limiter_k = target_gain < limiter_gain ? 0.35 :
+            1.0 - exp(-1.0 / (0.050 * EC.samplerate.f32));
+        limiter_gain += limiter_k * (target_gain - limiter_gain);
+        odd *= limiter_gain;
+        even *= limiter_gain;
+        out_lr = <fmax(-1.01, fmin(1.01, odd)), fmax(-1.01, fmin(1.01, even))>;
+    }
+}

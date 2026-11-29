@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.audio-buffer",
+  "name": "Audio Buffer",
+  "surface": "grid-module",
+  "target": {"bitwigVersion": "6.1.7", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "6f629158-354c-485b-bd97-d20d3728c41e",
+    "creator": "Polarity",
+    "category": "Delay/FX"
+  },
+  "presentation": {
+    "type": "grid-module",
+    "description": "Records up to 30 seconds of stereo audio with variable-rate playback and loop regions. In a polyphonic Grid, every voice plays the same recording with an independent playhead.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {"nitro": ["audio_buffer.nitro", "display_packet.nitro"], "sksl": ["waveform.sksl"]},
+  "preflight": {
+    "profile": "source-document",
+    "dspTest": "test_audio_buffer.py",
+    "recallSafety": {
+      "canary": "runtime_magic",
+      "arrays": [{
+        "name": "samples",
+        "initialization": "write-before-read",
+        "requiredBeforeFirstAccess": ["valid_frames < 0 || valid_frames > MAX_FRAMES"],
+        "readGuard": "if (valid_frames > 0 && play_armed"
+      }, {
+        "name": "phase_masks",
+        "initialization": "write-before-read",
+        "requiredBeforeFirstAccess": ["phase_root = 0", "phase_write_word = -1"]
+      }]
+    }
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/build.py", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.7/Audio Buffer.bwmodule",
+    "libraryPath": "My Modules/Audio Buffer.bwmodule"
+  }
+}

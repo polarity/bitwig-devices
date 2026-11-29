@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.stutter",
+  "name": "Stutter",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "c1b09563-f03d-5e09-b18f-00639e008b6d",
+    "creator": "Polarity",
+    "category": "Audio FX"
+  },
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Rearranges incoming audio on a tempo-synced slice timeline with repeats, reverse, tape stops, scratch, stutter and mute.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": ["stutter.nitro"],
+    "sksl": ["panel.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/build.py", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Stutter.bwdevice",
+    "libraryPath": "My Devices/Stutter.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-hybrid",
+    "expectedNitroInputs": 56,
+    "expectedNitroOutputs": 3,
+    "maxDrawingVectors": 2,
+    "expectedSkSLShaders": 1,
+    "requiredAudioInputSourceClassId": 1371,
+    "requiredDelayCompensationInputSourceClassId": 154,
+    "requiredProxyInputCount": 2,
+    "requireSkiaCompiler": true,
+    "recallSafety": {
+      "canary": "runtime_magic",
+      "arrays": [
+        {
+          "name": "history",
+          "initialization": "write-before-read",
+          "requiredBeforeFirstAccess": ["write_head < 0 || write_head >= MAX_FRAMES || frames_written < 0"]
+        }
+      ]
+    }
+  }
+}

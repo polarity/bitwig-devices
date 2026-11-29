@@ -1,0 +1,28 @@
+{
+  "id": "audio-buffer",
+  "surface": "grid-module",
+  "status": "offline-candidate",
+  "identity": {
+    "name": "Audio Buffer",
+    "uuid": "6f629158-354c-485b-bd97-d20d3728c41e",
+    "category": "Delay/FX"
+  },
+  "current": {
+    "asOf": "2026-11-17",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.7",
+      "platforms": [
+        "windows-x86_64"
+      ]
+    },
+    "builder": "build.py",
+    "output": "build/windows-6.1.7/Audio Buffer.bwmodule",
+    "preflightProfile": "source-document",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.7",
+      "artifactSha256": "6d84578335cc63a6b1ec393ade95f04ff93eea11bd045e2552351886f24ddad8"
+    }
+  }
+}

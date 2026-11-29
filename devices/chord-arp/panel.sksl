@@ -1,0 +1,215 @@
+/* PANEL_GEOMETRY */
+uniform float4 audioLow;
+uniform float4 audioMedium;
+
+float digit(float word, float divisor, float radix)
+{
+    return mod(floor(word / divisor), radix);
+}
+
+float rect(float2 p, float2 origin, float2 size, float radius, float aa)
+{
+    float2 d = abs(p - origin - size * 0.5) - size * 0.5 + radius;
+    float distance = length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0) - radius;
+    return 1.0 - smoothstep(-aa, aa, distance);
+}
+
+float3 plate(float3 color, float2 p, float2 origin, float2 size, float3 fill,
+             float3 edge, float aa)
+{
+    color = mix(color, edge, rect(p, origin, size, 0.48, aa));
+    return mix(color, fill, rect(p, origin + 0.18, size - 0.36, 0.32, aa));
+}
+
+float rankAt(float column, bool ready)
+{
+    float lane = floor(column * 0.25);
+    float word = lane < 1.0 ? audioLow.x : lane < 2.0 ? audioLow.y :
+                 lane < 3.0 ? audioLow.z : audioLow.w;
+    // The offline panel renderer has no running Nitro component.
+    if (!ready) word = 16689.0;
+    return digit(word, pow(16.0, mod(column, 4.0)), 16.0);
+}
+
+// Four by five pixel glyphs for the compact, dynamic note and step readouts.
+float glyphBits(int symbol)
+{
+    if (symbol == 0) return float(0x69996);
+    if (symbol == 1) return float(0x26227);
+    if (symbol == 2) return float(0x6912F);
+    if (symbol == 3) return float(0xE161E);
+    if (symbol == 4) return float(0x99F11);
+    if (symbol == 5) return float(0xF8E1E);
+    if (symbol == 6) return float(0x78E96);
+    if (symbol == 7) return float(0xF1224);
+    if (symbol == 8) return float(0x69696);
+    if (symbol == 9) return float(0x6971E);
+    if (symbol == 10) return float(0x69F99); // A
+    if (symbol == 11) return float(0xE9E9E); // B
+    if (symbol == 12) return float(0x78887); // C
+    if (symbol == 13) return float(0xE999E); // D
+    if (symbol == 14) return float(0xF8E8F); // E
+    if (symbol == 15) return float(0xF8E88); // F
+    if (symbol == 16) return float(0x78997); // G
+    if (symbol == 17) return float(0x5F5F5); // Sharp
+    if (symbol == 18) return float(0x00E00); // Minus
+    if (symbol == 19) return float(0x04E40); // Plus
+    if (symbol == 20) return float(0x02F20); // Arrow
+    return 0.0;
+}
+
+float glyph(float2 p, float2 origin, int symbol)
+{
+    float2 pixel = floor((p - origin) / 0.52);
+    if (pixel.x < 0.0 || pixel.x >= 4.0 || pixel.y < 0.0 || pixel.y >= 5.0) return 0.0;
+    return digit(glyphBits(symbol), pow(2.0, 19.0 - 4.0 * pixel.y - pixel.x), 2.0);
+}
+
+float twoDigits(float2 p, float2 origin, float number)
+{
+    return max(glyph(p, origin, int(floor(number / 10.0))),
+               glyph(p, origin + float2(2.6, 0.0), int(mod(number, 10.0))));
+}
+
+float noteName(float2 p, float2 origin, float encoded)
+{
+    if (encoded < 0.5) return 0.0;
+    float midi = encoded - 1.0;
+    int pitch = int(mod(midi, 12.0));
+    int letter = pitch < 2 ? 12 : pitch < 4 ? 13 : pitch == 4 ? 14 : pitch < 7 ? 15 :
+                 pitch < 9 ? 16 : pitch < 11 ? 10 : 11;
+    bool sharp = pitch == 1 || pitch == 3 || pitch == 6 || pitch == 8 || pitch == 10;
+    int octave = int(floor(midi / 12.0)) - 2;
+    float mask = glyph(p, origin, letter);
+    origin.x += 2.6;
+    if (sharp) { mask = max(mask, glyph(p, origin, 17)); origin.x += 2.6; }
+    if (octave < 0) { mask = max(mask, glyph(p, origin, 18)); origin.x += 2.6; }
+    return max(mask, glyph(p, origin, octave < 0 ? -octave : octave));
+}
+
+half4 main(float2 coord)
+{
+    float2 p = coord * GRID_SIZE / iResolution.xy;
+    float aa = 0.5 * GRID_SIZE.x / max(iResolution.x, 1.0);
+    float3 background = float3(0.060, 0.089, 0.127);
+    float3 color = background;
+    float3 face = float3(0.085, 0.129, 0.174);
+    float3 border = float3(0.16, 0.23, 0.29);
+    float3 mint = float3(0.34, 0.74, 0.67);
+    float3 amber = float3(0.94, 0.70, 0.40);
+    float3 ink = float3(0.72, 0.81, 0.87);
+    bool ready = audioMedium.w > 0.5;
+    float state = ready ? audioMedium.x : 240.0;
+    float start = digit(state, 1.0, 16.0);
+    float end = digit(state, 16.0, 16.0);
+    float step = digit(state, 256.0, 16.0);
+    bool playing = digit(state, 4096.0, 2.0) > 0.5;
+    float resolved = digit(state, 8192.0, 16.0);
+    float playedRank = digit(audioMedium.w, 2.0, 16.0);
+    float leftHandle = ready ? digit(audioMedium.w, 32.0, 16.0) : 0.0;
+    float rightHandle = ready ? digit(audioMedium.w, 512.0, 16.0) : 8.0;
+    float rankMin = min(leftHandle, rightHandle);
+    float rankMax = max(leftHandle, rightHandle);
+
+    float2 dice = float2(DICE_X, DICE_Y);
+    color = plate(color, p, dice, float2(DICE_SIZE), face, border, aa);
+    color = plate(color, p, dice + 1.20, float2(DICE_SIZE - 2.40), background, ink, aa);
+    for (int pip = 0; pip < 3; ++pip)
+    {
+        float offset = 2.10 + float(pip) * 0.90;
+        float dot = 1.0 - smoothstep(0.24 - aa, 0.24 + aa, length(p - dice - float2(offset)));
+        color = mix(color, ink, dot);
+    }
+
+    color = plate(color, p, float2(PATTERN_LEFT, RULER_TOP), float2(16.0 * COLUMN, RULER_HEIGHT), face, border, aa);
+    float x = p.x - PATTERN_LEFT;
+    float column = clamp(floor(x / COLUMN), 0.0, 15.0);
+    float columnX = PATTERN_LEFT + column * COLUMN;
+    float phase = p.x - columnX;
+    if (x >= 0.0 && x < 16.0 * COLUMN && p.y >= RULER_TOP && p.y < RULER_TOP + RULER_HEIGHT)
+    {
+        if (column >= start && column <= end) color = float3(0.14, 0.29, 0.28);
+        if (phase < 0.22) color = mix(color, border, mod(column, 4.0) < 0.5 ? 1.0 : 0.55);
+        float middle = RULER_TOP + RULER_HEIGHT * 0.5;
+        if (column == start && p.y < middle && phase < 2.3) color = mint;
+        if (column == end && p.y >= middle && phase > COLUMN - 2.3) color = mint;
+    }
+
+    float rankY = GRID_TOP + (8.0 - rankMax) * ROW;
+    float rankHeight = (rankMax - rankMin + 1.0) * ROW;
+    float railWidth = RANGE_WIDTH - 1.0;
+    color = plate(color, p, float2(RANGE_LEFT, GRID_TOP), float2(railWidth, 9.0 * ROW), face, border, aa);
+    color = plate(color, p, float2(RANGE_LEFT, rankY), float2(railWidth, rankHeight),
+                  float3(0.14, 0.29, 0.28), mint * 0.68, aa);
+    color = mix(color, mint, rect(p, float2(RANGE_LEFT + 0.55, GRID_TOP + (9.0 - leftHandle) * ROW - 1.40),
+                float2(RANGE_WIDTH * 0.5 - 1.0, 0.9), 0.23, aa));
+    color = mix(color, mint, rect(p, float2(RANGE_LEFT + RANGE_WIDTH * 0.5, GRID_TOP + (8.0 - rightHandle) * ROW + 0.55),
+                float2(RANGE_WIDTH * 0.5 - 1.40, 0.9), 0.23, aa));
+
+    if (x >= 0.0 && x < 16.0 * COLUMN)
+    {
+        bool inLoop = column >= start && column <= end;
+        bool current = playing && step == column;
+        float fade = inLoop ? 1.0 : 0.52;
+        if (current)
+        {
+            float2 origin = float2(columnX + 0.12, STEPS_TOP);
+            float2 size = float2(COLUMN - 0.24, GRID_TOP + 9.0 * ROW - STEPS_TOP);
+            color = mix(color, amber, rect(p, origin, size, 0.48, aa));
+            color = mix(color, background, rect(p, origin + 0.20, size - 0.40, 0.30, aa));
+            color = mix(color, float3(0.29, 0.22, 0.13), rect(p, origin + 0.20, float2(size.x - 0.40, 2.80), 0.30, aa));
+        }
+
+        float row = floor((p.y - GRID_TOP) / ROW);
+        if (row >= 0.0 && row < 9.0)
+        {
+            float2 origin = float2(columnX + 0.43, GRID_TOP + row * ROW + 0.20);
+            float2 size = float2(COLUMN - 0.86, ROW - 0.40);
+            float rank = 8.0 - row;
+            bool inRange = rank >= rankMin && rank <= rankMax;
+            float backdrop = inRange ? fade : 0.50 * fade;
+            color = plate(color, p, origin, size, mix(background, face, backdrop), mix(background, border, backdrop), aa);
+            float requested = rankAt(column, ready);
+            float2 mark = origin + float2(0.96, 0.40);
+            float2 markSize = size - float2(1.92, 0.80);
+            if (rank == requested)
+                color = mix(color, mix(background, mint, fade), rect(p, mark, markSize, 0.40, aa));
+            if (current && resolved > 0.0 && resolved != playedRank && resolved == rank)
+                color = plate(color, p, mark, markSize, face, amber, aa);
+        }
+    }
+
+    color = mix(color, face, rect(p, float2(5.0, 47.0), float2(GRID_SIZE.x - 13.0, 5.0), 0.5, aa));
+    float4 held = float4(digit(audioMedium.y, 1.0, 256.0), digit(audioMedium.y, 256.0, 256.0),
+                        digit(audioMedium.y, 65536.0, 256.0), digit(audioMedium.z, 1.0, 256.0));
+    float count = digit(audioMedium.z, 65536.0, 256.0);
+    float keys = noteName(p, float2(17.0, 48.15), held.x);
+    keys = max(keys, noteName(p, float2(28.0, 48.15), held.y));
+    keys = max(keys, noteName(p, float2(39.0, 48.15), held.z));
+    keys = max(keys, noteName(p, float2(50.0, 48.15), held.w));
+    if (count < 0.5) keys = glyph(p, float2(17.0, 48.15), 18);
+    if (count > 4.0) keys = max(keys, glyph(p, float2(61.0, 48.15), 19));
+    color = mix(color, ink, keys);
+    color = mix(color, mint, twoDigits(p, float2(81.0, 48.15), end - start + 1.0));
+
+    if (playing)
+    {
+        float line = twoDigits(p, float2(111.0, 48.15), step + 1.0);
+        int requested = int(playedRank);
+        if (resolved > 0.0)
+        {
+            line = max(line, glyph(p, float2(120.0, 48.15), requested));
+            if (float(requested) != resolved)
+            {
+                line = max(line, glyph(p, float2(123.0, 48.15), 20));
+                line = max(line, glyph(p, float2(126.0, 48.15), int(resolved)));
+            }
+            line = max(line, noteName(p, float2(134.0, 48.15), digit(audioMedium.z, 256.0, 256.0)));
+        }
+        else line = max(line, glyph(p, float2(120.0, 48.15), 18));
+        color = mix(color, amber, line);
+    }
+    else color = mix(color, ink, glyph(p, float2(111.0, 48.15), 18));
+
+    return half4(half3(color), 1.0);
+}

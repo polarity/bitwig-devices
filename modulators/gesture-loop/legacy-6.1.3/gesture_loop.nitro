@@ -1,0 +1,258 @@
+component gesture_loop
+{
+   const i32 BUFFER_HZ = 250;
+   const i32 MAX_SAMPLES = 15000;
+   const f32 MAX_SECONDS = 60.0;
+   const f32 MOTION_EPSILON = 0.0001;
+   const f32 TRIM_TAIL_SECONDS = 0.010;
+   const i32 TRIM_TAIL_POINTS = 3;
+
+   i32 point_count = 0;
+   i32 record_frames = 0;
+   i32 loop_frames = 0;
+   i32 play_frame = 0;
+   i32 last_motion_point_count = 0;
+   i32 last_motion_frame = 0;
+   i32 trim_point_count = 0;
+   i32 tail_frames = 0;
+   f32 capture_accumulator = 0;
+   f32 arm_value = 0;
+   f32 motion_value = 0;
+   f32 motion_delta = 0;
+   bool is_armed = false;
+   bool is_recording = false;
+   bool is_playing = false;
+   bool record_requested = false;
+   bool clear_requested = false;
+   f32 position = 0;
+   f32 fraction = 0;
+   f32 value = 0;
+   f32 crossfade_frames = 0;
+   f32 crossfade_offset = 0;
+   f32 start_position = 0;
+   f32 start_fraction = 0;
+   f32 start_value = 0;
+   f32 crossfade_mix = 0;
+   i32 index0 = 0;
+   i32 index1 = 0;
+   i32 start_index0 = 0;
+   i32 start_index1 = 0;
+
+   // Keep scalars before the large array for Bitwig 6.1's JIT field offsets.
+   f32[MAX_SAMPLES] buffer = zero_init;
+
+   audio_inport f32 control;
+
+   event_inport void record
+   {
+      record_requested = true;
+   }
+
+   event_inport void clear
+   {
+      clear_requested = true;
+   }
+
+   audio_outport f32 out;
+   audio_outport f32 recording;
+
+   process
+   {
+      if (clear_requested)
+      {
+         point_count = 0;
+         record_frames = 0;
+         loop_frames = 0;
+         play_frame = 0;
+         last_motion_point_count = 0;
+         last_motion_frame = 0;
+         capture_accumulator = 0;
+         is_armed = false;
+         is_recording = false;
+         is_playing = false;
+         record_requested = false;
+         clear_requested = false;
+      }
+      else if (record_requested)
+      {
+         if (is_armed)
+         {
+            point_count = 0;
+            record_frames = 0;
+            loop_frames = 0;
+            play_frame = 0;
+            last_motion_point_count = 0;
+            last_motion_frame = 0;
+            capture_accumulator = 0;
+            is_armed = false;
+            is_recording = false;
+            is_playing = false;
+         }
+         else if (is_recording)
+         {
+            tail_frames = (TRIM_TAIL_SECONDS * EC.samplerate.f32).i32;
+            loop_frames = last_motion_frame + tail_frames;
+            if (loop_frames > record_frames)
+            {
+               loop_frames = record_frames;
+            }
+            if (loop_frames < 1)
+            {
+               loop_frames = 1;
+            }
+            trim_point_count = last_motion_point_count + TRIM_TAIL_POINTS;
+            if (trim_point_count > point_count)
+            {
+               trim_point_count = point_count;
+            }
+            point_count = trim_point_count;
+            play_frame = 0;
+            is_armed = false;
+            is_recording = false;
+            is_playing = point_count > 0;
+         }
+         else
+         {
+            point_count = 0;
+            record_frames = 0;
+            loop_frames = 0;
+            play_frame = 0;
+            last_motion_point_count = 0;
+            last_motion_frame = 0;
+            capture_accumulator = 0;
+            arm_value = control;
+            motion_value = control;
+            is_armed = true;
+            is_recording = false;
+            is_playing = false;
+         }
+         record_requested = false;
+      }
+
+      recording = (is_armed || is_recording) ? 1.0 : 0.0;
+
+      if (is_armed)
+      {
+         out = control;
+         motion_delta = control - arm_value;
+         if (motion_delta < 0)
+         {
+            motion_delta = 0 - motion_delta;
+         }
+         if (motion_delta >= MOTION_EPSILON)
+         {
+            buffer[0] = arm_value;
+            buffer[1] = control;
+            point_count = 2;
+            record_frames = 1;
+            last_motion_point_count = 2;
+            last_motion_frame = 1;
+            capture_accumulator = 0;
+            motion_value = control;
+            is_armed = false;
+            is_recording = true;
+         }
+      }
+      else if (is_recording)
+      {
+         out = control;
+         record_frames = record_frames + 1;
+         capture_accumulator += BUFFER_HZ.f32;
+         if (capture_accumulator >= EC.samplerate.f32)
+         {
+            capture_accumulator -= EC.samplerate.f32;
+            if (point_count < MAX_SAMPLES)
+            {
+               buffer[point_count] = control;
+               point_count = point_count + 1;
+               motion_delta = control - motion_value;
+               if (motion_delta < 0)
+               {
+                  motion_delta = 0 - motion_delta;
+               }
+               if (motion_delta >= MOTION_EPSILON)
+               {
+                  motion_value = control;
+                  last_motion_point_count = point_count;
+                  last_motion_frame = record_frames;
+               }
+            }
+         }
+
+         if (record_frames.f32 >= MAX_SECONDS * EC.samplerate.f32)
+         {
+            tail_frames = (TRIM_TAIL_SECONDS * EC.samplerate.f32).i32;
+            loop_frames = last_motion_frame + tail_frames;
+            if (loop_frames > record_frames)
+            {
+               loop_frames = record_frames;
+            }
+            if (loop_frames < 1)
+            {
+               loop_frames = 1;
+            }
+            trim_point_count = last_motion_point_count + TRIM_TAIL_POINTS;
+            if (trim_point_count > point_count)
+            {
+               trim_point_count = point_count;
+            }
+            point_count = trim_point_count;
+            play_frame = 0;
+            is_armed = false;
+            is_recording = false;
+            is_playing = point_count > 0;
+         }
+      }
+      else if (is_playing)
+      {
+         if (point_count <= 1 || loop_frames <= 1)
+         {
+            out = buffer[0];
+         }
+         else
+         {
+            position = play_frame.f32 * (point_count - 1).f32 / (loop_frames - 1).f32;
+            index0 = position.i32;
+            if (index0 >= point_count)
+            {
+               index0 = point_count - 1;
+            }
+            index1 = index0 + 1;
+            if (index1 >= point_count)
+            {
+               index1 = point_count - 1;
+            }
+            fraction = position - index0.f32;
+            value = buffer[index0] + (buffer[index1] - buffer[index0]) * fraction;
+
+            crossfade_frames = fmin(0.010 * EC.samplerate.f32, loop_frames.f32 * 0.5);
+            if (crossfade_frames > 0 && play_frame.f32 >= loop_frames.f32 - crossfade_frames)
+            {
+               crossfade_offset = play_frame.f32 - (loop_frames.f32 - crossfade_frames);
+               start_position = crossfade_offset * (point_count - 1).f32 / (loop_frames - 1).f32;
+               start_index0 = start_position.i32;
+               start_index1 = start_index0 + 1;
+               if (start_index1 >= point_count)
+               {
+                  start_index1 = point_count - 1;
+               }
+               start_fraction = start_position - start_index0.f32;
+               start_value = buffer[start_index0] + (buffer[start_index1] - buffer[start_index0]) * start_fraction;
+               crossfade_mix = crossfade_offset / crossfade_frames;
+               value += (start_value - value) * crossfade_mix;
+            }
+            out = value;
+         }
+
+         play_frame = play_frame + 1;
+         if (play_frame >= loop_frames)
+         {
+            play_frame = 0;
+         }
+      }
+      else
+      {
+         out = control;
+      }
+   }
+}

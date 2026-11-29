@@ -1,0 +1,103 @@
+// Only display telemetry is quantized. Musical controls keep full precision.
+uniform float4 audioLow;
+uniform float4 audioMedium;
+float3 unpack(float code) {
+    float down = floor(code / 65536.);
+    float up = floor((code - down * 65536.) / 256.);
+    return float3(code - down * 65536. - up * 256., up, down) / 255.;
+}
+float rect(float2 p, float4 r) {
+    return step(r.x, p.x) * step(p.x, r.x+r.z) * step(r.y, p.y) * step(p.y, r.y+r.w);
+}
+float transfer(float x, float4 curve) {
+    return x + min(36., max(0., curve.x-x) * curve.z)
+             - min(40., max(0., x-curve.y) * curve.w);
+}
+float2 titleRows(float4 top, float3 bottom) {
+    // Seven explicit five-bit rows, top to bottom; bit 16 is the left pixel.
+    // Packing stays below 2^20 and is exact in float32.
+    return float2(dot(top, float4(1.,32.,1024.,32768.)),
+                  dot(bottom, float3(1.,32.,1024.)));
+}
+float2 titleGlyph(int glyph) {
+    if (glyph == 0) return titleRows(float4(14.,17.,17.,17.), float3(17.,17.,14.)); // O
+    if (glyph == 1) return titleRows(float4(17.,17.,17.,17.), float3(17.,10.,4.));  // V
+    if (glyph == 2) return titleRows(float4(31.,16.,16.,30.), float3(16.,16.,31.)); // E
+    if (glyph == 3) return titleRows(float4(30.,17.,17.,30.), float3(20.,18.,17.)); // R
+    if (glyph == 5) return titleRows(float4(31.,4.,4.,4.), float3(4.,4.,4.));       // T
+    if (glyph == 6) return titleRows(float4(17.,17.,17.,31.), float3(17.,17.,17.)); // H
+    if (glyph == 7) return titleRows(float4(30.,17.,17.,30.), float3(16.,16.,16.)); // P
+    return float2(0.);
+}
+int titleGlyphAt(int index) {
+    if (index == 0 || index == 10) return 0;
+    if (index == 1) return 1;
+    if (index == 2 || index == 7) return 2;
+    if (index == 3) return 3;
+    if (index == 5 || index == 9) return 5;
+    if (index == 6) return 6;
+    if (index == 11) return 7;
+    return 4;
+}
+float title(float2 p) {
+    p -= float2(40., 7.);
+    if (p.x < 0. || p.y < 0. || p.x >= 144. || p.y >= 14.) return 0.;
+    int character = int(floor(p.x / 12.));
+    float2 local = float2(mod(p.x, 12.), p.y);
+    int row = int(floor(local.y * .5));
+    local.x -= float(6-row) * .18;
+    int column = int(floor(local.x * .5));
+    if (column < 0 || column >= 5 || row < 0 || row >= 7) return 0.;
+    float2 packedRows = titleGlyph(titleGlyphAt(character));
+    float rows = row < 4 ? packedRows.x : packedRows.y;
+    int localRow = row < 4 ? row : row - 4;
+    float divisor = localRow == 0 ? 1. : (localRow == 1 ? 32. : (localRow == 2 ? 1024. : 32768.));
+    float bits = mod(floor(rows / divisor), 32.);
+    float bitDivisor = column == 0 ? 16. : (column == 1 ? 8. : (column == 2 ? 4. : (column == 3 ? 2. : 1.)));
+    return mod(floor(bits / bitDivisor), 2.);
+}
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy * float2(720., 212.);
+    float3 background = float3(.064,.078,.085);
+    float3 surface = float3(.095,.12,.13);
+    float3 text = float3(.77,.83,.82);
+    float3 upColor = float3(.39,.68,.58);
+    float3 downColor = float3(.80,.60,.35);
+    float3 color = background;
+    color = mix(color, surface, rect(p,float4(0.,0.,720.,28.)));
+    float4 portrait = claesPortrait(p-float2(8.,2.));
+    color = mix(color, portrait.rgb, portrait.a);
+    float titleInk = title(p);
+    color = mix(color, float3(.86,.90,.88), titleInk);
+    color = mix(color, float3(.78,.11,.16), rect(p,float4(40.,23.,144.,2.)));
+    color = mix(color,float3(.19,.25,.26),rect(p,float4(244.,28.,1.,184.)));
+    color = mix(color,float3(.19,.25,.26),rect(p,float4(528.,28.,1.,184.)));
+    for (int row=0; row<3; ++row) {
+        float y = 52. + float(row)*56.;
+        float telemetry = row==0 ? audioLow.z : (row==1 ? audioLow.y : audioLow.x);
+        float3 data = unpack(telemetry);
+        bool selected = abs(audioLow.w - (2.-float(row))) < .5;
+        color = mix(color,surface,rect(p,float4(256.,y-17.,264.,49.)));
+        color = mix(color,selected ? upColor : float3(.16,.22,.23),rect(p,float4(256.,y-17.,2.,49.)));
+        color = mix(color,float3(.04,.06,.065),rect(p,float4(260.,y,252.,28.)));
+        for(int tick=1;tick<5;++tick)
+            color = mix(color,float3(.16,.21,.22),rect(p,float4(260.+float(tick)*50.4,y,1.,28.)));
+        color = mix(color,text,rect(p,float4(260.,y+2.,252.*data.x,5.)));
+        color = mix(color,upColor,rect(p,float4(260.,y+11.,252.*data.y,5.)));
+        color = mix(color,downColor,rect(p,float4(512.-252.*data.z,y+20.,252.*data.z,5.)));
+    }
+    float4 graph = float4(544.,156.,160.,40.);
+    if (rect(p,graph) > .5) {
+        color=float3(.04,.06,.065);
+        float x = (p.x-graph.x)/graph.z * 100.-100.;
+        float baseline = graph.y+graph.w-(x+100.)*.4;
+        float target = graph.y+graph.w-(transfer(x,audioMedium)+100.)*.4;
+        color=mix(color,float3(.22,.29,.30),1.-smoothstep(.25,1.,abs(p.y-baseline)));
+        color=mix(color,upColor,1.-smoothstep(.35,1.1,abs(p.y-target)));
+        float below=graph.x+(audioMedium.x+100.)*1.6;
+        float above=graph.x+(audioMedium.y+100.)*1.6;
+        color=mix(color,upColor,.5*(1.-smoothstep(.2,1.,abs(p.x-below))));
+        color=mix(color,downColor,.5*(1.-smoothstep(.2,1.,abs(p.x-above))));
+    }
+    return half4(color,1.);
+}

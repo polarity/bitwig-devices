@@ -1,0 +1,14 @@
+// Give each history a dedicated scalar connection. The sign carries row parity.
+component filar_sonogram_split {
+    audio_inport f32<4> frame;
+    audio_outport f32 first;
+    audio_outport f32 second;
+    audio_outport f32 third;
+
+    process {
+        f32 sign = 1.0 - 2.0 * frame[3];
+        first = (frame[0] + 1.0) * sign;
+        second = (frame[1] + 1.0) * sign;
+        third = (frame[2] + 1.0) * sign;
+    }
+}

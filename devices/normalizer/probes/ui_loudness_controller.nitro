@@ -1,0 +1,30 @@
+component loudness_controller
+{
+   audio_inport in;
+   audio_inport f32 target_lufs;
+   audio_inport f32 manual_gain_db;
+
+   audio_outport out;
+   value_outport f32 current_lufs = -100;
+   value_outport f32 held_max_lufs = -100;
+   event_outport f32 auto_gain_request;
+   audio_outport f32 ready;
+   audio_outport f32 limited;
+
+   value_inport i32 reset_count
+   {
+      send current_lufs -100;
+      send held_max_lufs -100;
+   }
+   value_inport i32 normalize_count
+   {
+      send auto_gain_request 0;
+   }
+
+   process
+   {
+      out = in;
+      ready = 0;
+      limited = 0;
+   }
+}

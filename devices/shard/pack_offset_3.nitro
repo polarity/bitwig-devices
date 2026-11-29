@@ -1,0 +1,6 @@
+component shard_pack_offset_3
+{
+    audio_inport f32 seed;
+    audio_outport f32 pack_index;
+    process { pack_index = seed * 0.0 + 3.0; }
+}

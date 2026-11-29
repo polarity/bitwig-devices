@@ -1,0 +1,77 @@
+uniform float4 audioLow;
+uniform float4 audioMedium;
+uniform float4 audioHigh;
+
+float selectLane(float4 lanes, int i) {
+    if (i == 0) return lanes.x;
+    if (i == 1) return lanes.y;
+    if (i == 2) return lanes.z;
+    return lanes.w;
+}
+
+float inverseScale(int digit) {
+    if (digit == 0) return 1.;
+    if (digit == 1) return 1. / 8.;
+    if (digit == 2) return 1. / 64.;
+    if (digit == 3) return 1. / 512.;
+    if (digit == 4) return 1. / 4096.;
+    if (digit == 5) return 1. / 32768.;
+    if (digit == 6) return 1. / 262144.;
+    return 1. / 2097152.;
+}
+
+float intensity(int row, int age) {
+    int word = row * 3 + age / 8;
+    float value;
+    if (word < 4) value = selectLane(audioLow, word);
+    else if (word < 8) value = selectLane(audioMedium, word - 4);
+    else value = selectLane(audioHigh, word - 8);
+    float shifted = floor(value * inverseScale(age - (age / 8) * 8));
+    return (shifted - 8. * floor(shifted * .125)) / 7.;
+}
+
+float3 heat(float level) {
+    float3 color = mix(float3(.035, .047, .057), float3(.15, .22, .43), smoothstep(0., .34, level));
+    color = mix(color, float3(.13, .57, .56), smoothstep(.23, .66, level));
+    return mix(color, float3(.96, .78, .37), smoothstep(.61, 1., level));
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = clamp(fragCoord / iResolution.xy, 0., .999999);
+    float band = (1. - uv.y) * 32.;
+    float age = (1. - uv.x) * 48. - .5;
+    float2 local = clamp(float2(age, band - .5), float2(0.), float2(47., 31.))
+                 - float2(24. * float(AGE_SECTION), 4. * TILE);
+    float2 last = float2(23., 3.);
+    float2 sample = clamp(local, float2(0.), last);
+    float2 weight = max(float2(0.), 1. - abs(local - sample));
+    float tileWeight = weight.x * weight.y;
+    if (tileWeight <= 0.) return half4(0.);
+
+    float2 base = floor(sample);
+    int2 low = int2(base);
+    int2 high = int2(min(base + 1., last));
+    float2 fraction = fract(sample);
+    float bottomRecent = intensity(low.y, low.x);
+    float bottomOlder = intensity(low.y, high.x);
+    float topRecent = intensity(high.y, low.x);
+    float topOlder = intensity(high.y, high.x);
+    float level = mix(mix(bottomRecent, bottomOlder, fraction.x),
+                      mix(topRecent, topOlder, fraction.x), fraction.y);
+    float3 color = mix(mix(heat(bottomRecent), heat(bottomOlder), fraction.x),
+                       mix(heat(topRecent), heat(topOlder), fraction.x), fraction.y);
+
+    // Map the two reference frequencies to the same log axis as the spectrum.
+    float2 guideBands = 32. * log(float2(100., 1000.) / 20.) / log(1000.);
+    float2 distance = abs(band - guideBands) * iResolution.y / 32.;
+    float guide = 1. - smoothstep(.1, .8, min(distance.x, distance.y));
+    color += float3(.023, .028, .035) * guide * (1. - level);
+
+    // Tiles paint in ascending frequency order, with older sections last.
+    // Normalize each source-over layer by the cumulative sample weight to
+    // get a bilinear blend even where four tiles meet.
+    float earlierSection = local.x < 0. ? 1. - weight.x : 0.;
+    float cumulative = earlierSection + weight.x * clamp(4. - local.y, 0., 1.);
+    float alpha = tileWeight / cumulative;
+    return half4(half3(color * alpha), half(alpha));
+}

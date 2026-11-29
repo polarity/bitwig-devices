@@ -1,0 +1,27 @@
+{
+  "id": "stutter",
+  "surface": "device",
+  "status": "offline-verified",
+  "identity": {
+    "uuid": "c1b09563-f03d-5e09-b18f-00639e008b6d"
+  },
+  "current": {
+    "asOf": "2026-11-25",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.3",
+      "platforms": [
+        "windows-x86_64",
+        "macos-arm64"
+      ]
+    },
+    "builder": "build.py",
+    "output": "build/windows-6.1.3/Stutter.bwdevice",
+    "preflightProfile": "bitwig-6.1.3-hybrid",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.3",
+      "artifactSha256": "a5e671e44da84680b347b023772d4625685d4d71dca8c871e55cb0383668dbdd"
+    }
+  }
+}

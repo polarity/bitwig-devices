@@ -1,0 +1,16 @@
+// Carry eight attack controls in one port to stay within the host input limit.
+component filar_pack8 {
+    audio_inport f32 lane_0;
+    audio_inport f32 lane_1;
+    audio_inport f32 lane_2;
+    audio_inport f32 lane_3;
+    audio_inport f32 lane_4;
+    audio_inport f32 lane_5;
+    audio_inport f32 lane_6;
+    audio_inport f32 lane_7;
+    audio_outport f32<8> packed;
+
+    process {
+        packed = <lane_0, lane_1, lane_2, lane_3, lane_4, lane_5, lane_6, lane_7>;
+    }
+}

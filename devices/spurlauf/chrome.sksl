@@ -1,0 +1,87 @@
+float roundedBox(float2 p, float2 size, float radius) {
+    float2 q = abs(p) - (size - radius);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+float cover(float distance) {
+    return 1.0 - smoothstep(-.55, .55, distance);
+}
+
+float wordmarkGlyph(float2 p, int letter) {
+    // Original condensed lettering with rounded tape-label forms.
+    float stem = roundedBox(p-float2(1.0,3.5),float2(1.0,3.5),.25);
+    if (letter == 0) {
+        float d = roundedBox(p-float2(2.5,3.5),float2(2.5,3.5),1.05);
+        float top = roundedBox(p-float2(4.0,2.1),float2(2.15,.67),.27);
+        float bottom = roundedBox(p-float2(1.0,4.9),float2(2.15,.67),.27);
+        return max(d,-min(top,bottom));
+    }
+    if (letter == 1 || letter == 3) {
+        float bowl = roundedBox(p-float2(2.5,2.0),float2(2.5,2.0),.85);
+        float opening = roundedBox(p-float2(2.48,1.98),float2(.63,.69),.23);
+        float d = max(min(stem,bowl),-opening);
+        if (letter == 3) {
+            float tail = roundedBox(float2(p.x-.32*max(0.0,p.y-4.0),p.y)-float2(3.45,5.1),
+                                    float2(.9,1.9),.22);
+            d = min(d,tail);
+        }
+        return d;
+    }
+    if (letter == 2 || letter == 6) {
+        float d = roundedBox(p-float2(2.5,3.3),float2(2.5,3.7),.92);
+        float opening = roundedBox(p-float2(2.5,2.55),float2(.58,3.1),.24);
+        return max(max(d,-opening),-p.y);
+    }
+    if (letter == 4)
+        return min(stem,roundedBox(p-float2(2.35,6.24),float2(2.35,.76),.19));
+    if (letter == 5) {
+        float width = 1.54 + .14*p.y;
+        float d = max(abs(p.x-2.5)-width,abs(p.y-3.5)-3.5);
+        float counter = roundedBox(p-float2(2.5,3.25),float2(.47,.99),.20);
+        float gap = roundedBox(p-float2(2.5,6.39),float2(.57,.94),.17);
+        return max(d,-min(counter,gap));
+    }
+    return min(stem,min(roundedBox(p-float2(2.45,.77),float2(2.45,.77),.24),
+                        roundedBox(p-float2(2.21,3.26),float2(2.21,.73),.23)));
+}
+
+half4 main(float2 coord) {
+    float2 resolution = iResolution.xy;
+    float2 uv = coord / resolution;
+    float2 centered = coord - resolution * .5;
+    if (part == 0) {
+        return half4(mix(float3(.110,.110,.192), float3(.067,.075,.122), uv.y), 1);
+    }
+    if (part == 1) {
+        float edge = roundedBox(centered, resolution * .5 - .5, 8.0);
+        float3 fill = mix(float3(.137,.141,.231), float3(.098,.106,.173), uv.y);
+        float3 rim = float3(.255,.271,.396);
+        float opacity = cover(edge);
+        return half4(mix(fill, rim, smoothstep(-1.5, -.45, edge)) * opacity, opacity);
+    }
+    if (part == 2) {
+        float opacity = clamp(1.5 - coord.y, 0.0, 1.0);
+        return half4(float3(.255,.271,.396) * opacity, opacity);
+    }
+    if (part == 3) {
+        float edge = roundedBox(centered, float2(11.5,7.5), 3.0);
+        float3 color = mix(float3(.392,.427,.608), float3(.204,.231,.392),
+                           clamp(.5 + centered.y / 16.0, 0.0, 1.0));
+        color = mix(color, float3(.655,.710,.910), smoothstep(-1.5,-.45,edge));
+        float2 window = centered + float2(0.0,1.0);
+        color = mix(color, float3(.09,.106,.192), cover(roundedBox(window,float2(8.0,3.0),2.0)));
+        float2 reel = float2(abs(window.x)-4.0,window.y);
+        color = mix(color, float3(.812,.851,.957), cover(length(reel)-2.1));
+        color = mix(color, float3(.25,.28,.45), cover(length(reel)-.8));
+        color = mix(color, float3(.957,.714,.478),
+                    cover(roundedBox(centered-float2(0.0,4.5),float2(2.8,.5),.4)));
+        float opacity = cover(edge);
+        return half4(color * opacity, opacity);
+    }
+    float2 grid = (uv - float2(0.0,.15)) * float2(53.3,10.0);
+    int letter = int(floor(grid.x / 6.0));
+    if (letter < 0 || letter > 7) return half4(0);
+    float distance = wordmarkGlyph(float2(mod(grid.x, 6.0),grid.y),letter);
+    float opacity = 1.0-smoothstep(-.28,.28,distance);
+    return half4(float3(.949,.949,.932) * opacity, opacity);
+}

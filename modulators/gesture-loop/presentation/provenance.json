@@ -1,0 +1,15 @@
+{
+  "scope": "Cropped Bitwig screenshot of the captured build and state. It does not establish host acceptance.",
+  "kind": "screenshot",
+  "sourceCapture": "modulators/gesture-loop/live-looping-after-trim.png",
+  "sourceCaptureSha256": "565b72830c44455ec548d8ef58843229b6c4567fd8a7678dacc1e997b50d8b5b",
+  "crop": [
+    429,
+    1087,
+    515,
+    1174
+  ],
+  "pngSha256": "aa1b900528e5d8ae81e2bb6a35cf553892a9cafdf88801dd800f105aa47da5b6",
+  "bitwigVersion": "6.1",
+  "earlierDeviceBuild": true
+}

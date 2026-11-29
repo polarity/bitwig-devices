@@ -1,0 +1,118 @@
+import "fft/stfft";
+import "window/window";
+
+component shard_gain_pack
+{
+    const u32 FFT_SIZE = 2048;
+    const u32 OVERLAP_SIZE = FFT_SIZE / 2;
+
+    STFFT!<FFT_SIZE, OVERLAP_SIZE> analyzer;
+    i32 runtime_magic = 0;
+    i32 active_split = 15;
+    i32[1024] bin_band;
+    f32[8] level;
+
+    audio_inport f32<2> in_lr;
+    audio_inport f32 gain_0;
+    audio_inport f32 gain_1;
+    audio_inport f32 gain_2;
+    audio_inport f32 gain_3;
+    audio_inport f32 gain_4;
+    audio_inport f32 gain_5;
+    audio_inport f32 gain_6;
+    audio_inport f32 gain_7;
+    value_inport i32 split;
+    audio_inport f32 pack_offset;
+    audio_outport f32<4> low;
+    audio_outport f32<4> high;
+
+    void update_band_map(i32 band_count)
+    {
+        f32 maximum_hz = fmin(20000.0, EC.samplerate.f32 * 0.5);
+        f32 log_span = log(maximum_hz / 20.0);
+        for (u32 k = 0; k < FFT_SIZE / 2; ++k)
+        {
+            f32 hz = k == 0 ? 0.0 : k.f32 * EC.samplerate.f32 / FFT_SIZE.f32;
+            f32 position = hz <= 20.0 ? 0.0 : log(fmin(hz, maximum_hz) / 20.0) / log_span;
+            i32 band = (position * band_count.f32).i32;
+            if (band < 0) band = 0;
+            if (band >= band_count) band = band_count - 1;
+            bin_band[k] = band;
+        }
+    }
+
+    f32 encode(f32 gain, f32 amplitude)
+    {
+        f32 gain_normalized = fmax(0.0, fmin(1.0, (gain + 60.0) / 72.0));
+        f32 level_code = floor(fmax(0.0, fmin(1.0, amplitude)) * 255.0);
+        return level_code * 2.0 + gain_normalized;
+    }
+
+    init
+    {
+        analyzer.initialize(WindowType.BLACKMANNHARRIS);
+        update_band_map(active_split);
+        for (i32 index = 0; index < 8; ++index) level[index] = 0.0;
+    }
+
+    process
+    {
+        if (runtime_magic != 1397248324)
+        {
+            runtime_magic = 1397248324;
+            active_split = 15;
+            update_band_map(active_split);
+            for (i32 index = 0; index < 8; ++index) level[index] = 0.0;
+        }
+        i32 requested_split = split;
+        if (requested_split != 3 && requested_split != 7 && requested_split != 15 && requested_split != 31 && requested_split != 63)
+            requested_split = 15;
+        if (requested_split != active_split)
+        {
+            active_split = requested_split;
+            update_band_map(active_split);
+        }
+
+        bool ready = analyzer.push_input_sample((in_lr[0] + in_lr[1]) * 0.5);
+        if (ready)
+        {
+            f32[FFT_SIZE]& spectrum = analyzer.pull_input_fft();
+            f32[8] power;
+            i32[8] count;
+            for (i32 index = 0; index < 8; ++index)
+            {
+                power[index] = 0.0;
+                count[index] = 0;
+            }
+            for (u32 k = 0; k < FFT_SIZE / 2; ++k)
+            {
+                i32 local = bin_band[k] - pack_offset.i32 * 8;
+                if (local >= 0 && local < 8)
+                {
+                    f32 real = k == 0 ? spectrum[0] : spectrum[k * 2];
+                    f32 imaginary = k == 0 ? 0.0 : spectrum[k * 2 + 1];
+                    power[local] = power[local] + real * real + imaginary * imaginary;
+                    count[local]++;
+                }
+            }
+            for (i32 index = 0; index < 8; ++index)
+            {
+                i32 global_index = pack_offset.i32 * 8 + index;
+                f32 target = 0.0;
+                if (global_index < active_split && count[index] > 0)
+                {
+                    f32 mean_power = power[index] / count[index].f32;
+                    f32 db = 10.0 * log(fmax(0.000000000001, mean_power)) / log(10.0);
+                    target = fmax(0.0, fmin(1.0, (db + 72.0) / 72.0));
+                }
+                f32 speed = target > level[index] ? 0.62 : 0.14;
+                level[index] = level[index] + (target - level[index]) * speed;
+            }
+            analyzer.push_output_fft(spectrum);
+        }
+        f32 ignored = analyzer.pull_output_sample();
+
+        low = <encode(gain_0, level[0]), encode(gain_1, level[1]), encode(gain_2, level[2]), encode(gain_3, level[3])>;
+        high = <encode(gain_4, level[4]), encode(gain_5, level[5]), encode(gain_6, level[6]), encode(gain_7, level[7])>;
+    }
+}

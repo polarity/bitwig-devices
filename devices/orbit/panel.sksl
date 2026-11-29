@@ -1,0 +1,37 @@
+// Original Orbit backdrop. Native widgets alone draw and edit parameters.
+// Design space: 512 x 212.
+// audioLow: Frequency, Structure, Brightness, Damping.
+// audioMedium: Position, Model/2, Polyphony selector/2, Strike flash.
+uniform float4 audioLow;
+uniform float4 audioMedium;
+
+float roundedBox(float2 p, float2 center, float2 size, float radius) {
+    float2 q = abs(p - center) - size + radius;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - radius;
+}
+
+float coverage(float distance, float pixel) {
+    return 1. - smoothstep(-pixel * .65, pixel * .65, distance);
+}
+
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy * float2(512., 212.);
+    float pixel = max(512. / iResolution.x, 212. / iResolution.y);
+    float3 background = float3(.035, .044, .056);
+    float3 panel = float3(.065, .079, .098);
+    float3 well = float3(.028, .035, .046);
+    float3 rail = float3(.16, .19, .23);
+    float3 amber = float3(.81, .58, .29);
+    float3 col = background;
+
+    float chassis = coverage(roundedBox(p, float2(256., 106.), float2(252., 102.), 7.), pixel);
+    col = mix(col, panel, chassis);
+    float header = coverage(roundedBox(p, float2(256., 17.), float2(247., 10.), 2.), pixel);
+    col = mix(col, well, header * .8);
+    float divider = coverage(abs(p.y - 136.) - .45, pixel);
+    col = mix(col, rail, divider * .65);
+
+    float strike = coverage(roundedBox(p, float2(462., 178.), float2(36., 20.), 5.), pixel);
+    col = mix(col, mix(float3(.13, .15, .17), amber, audioMedium.w), strike);
+    return half4(col, 1.);
+}

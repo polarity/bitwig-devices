@@ -1,0 +1,510 @@
+{
+  "schemaVersion": 1,
+  "formatVersion": 3,
+  "fieldTypes": {
+    "17": [
+      "x#17",
+      "Int32"
+    ],
+    "18": [
+      "y#18",
+      "Byte"
+    ],
+    "19": [
+      "color#19",
+      "Color"
+    ],
+    "210": [
+      "value#210",
+      "Bool"
+    ],
+    "249": [
+      "outport_index#249",
+      "Byte"
+    ],
+    "292": [
+      "min#292",
+      "Double"
+    ],
+    "293": [
+      "max#293",
+      "Double"
+    ],
+    "294": [
+      "domain#294",
+      "Byte"
+    ],
+    "295": [
+      "engine_domain#295",
+      "Byte"
+    ],
+    "296": [
+      "unit#296",
+      "Byte"
+    ],
+    "372": [
+      "channel_count#372",
+      "Byte"
+    ],
+    "374": [
+      "name#374",
+      "String"
+    ],
+    "385": [
+      "device_UUID#385",
+      "Uuid"
+    ],
+    "386": [
+      "device_name#386",
+      "String"
+    ],
+    "387": [
+      "creator#387",
+      "String"
+    ],
+    "388": [
+      "comment#388",
+      "String"
+    ],
+    "389": [
+      "keywords#389",
+      "String"
+    ],
+    "390": [
+      "category#390",
+      "String"
+    ],
+    "391": [
+      "device_type#391",
+      "Byte"
+    ],
+    "392": [
+      "has_been_modified#392",
+      "Bool"
+    ],
+    "457": [
+      "value#457",
+      "Byte"
+    ],
+    "498": [
+      "name#498",
+      "String"
+    ],
+    "499": [
+      "decorated_name#499",
+      "String"
+    ],
+    "500": [
+      "is_inport#500",
+      "Bool"
+    ],
+    "607": [
+      "channel_count#607",
+      "Byte"
+    ],
+    "608": [
+      "oversampling#608",
+      "Byte"
+    ],
+    "615": [
+      "is_polyphonic#615",
+      "Bool"
+    ],
+    "650": [
+      "id#650",
+      "Byte"
+    ],
+    "651": [
+      "name#651",
+      "String"
+    ],
+    "701": [
+      "preset_identifier#701",
+      "String"
+    ],
+    "712": [
+      "value#712",
+      "Double"
+    ],
+    "821": [
+      "short_name#821",
+      "String"
+    ],
+    "891": [
+      "default_value#891",
+      "Double"
+    ],
+    "1384": [
+      "is_optional#1384",
+      "Bool"
+    ],
+    "1977": [
+      "sleep_level_threshold#1977",
+      "Double"
+    ],
+    "1978": [
+      "sleep_level_timeout#1978",
+      "Double"
+    ],
+    "1988": [
+      "pixel_step_size#1988",
+      "Double"
+    ],
+    "2057": [
+      "description#2057",
+      "String"
+    ],
+    "2075": [
+      "scale_style#2075",
+      "Int32"
+    ],
+    "3014": [
+      "value_origin#3014",
+      "Byte"
+    ],
+    "3826": [
+      "modulations_to_ignore#3826",
+      "String"
+    ],
+    "4433": [
+      "parameter_smoothing#4433",
+      "Bool"
+    ],
+    "4434": [
+      "allow_automation_curves#4434",
+      "Bool"
+    ],
+    "4741": [
+      "description#4741",
+      "String"
+    ],
+    "4755": [
+      "icon_name#4755",
+      "String"
+    ],
+    "4846": [
+      "suggest_for_note_input#4846",
+      "Bool"
+    ],
+    "4847": [
+      "suggest_for_audio_input#4847",
+      "Bool"
+    ],
+    "6211": [
+      "name#6211",
+      "String"
+    ],
+    "6215": [
+      "x#6215",
+      "Int16"
+    ],
+    "6216": [
+      "y#6216",
+      "Int16"
+    ],
+    "6217": [
+      "width#6217",
+      "Int16"
+    ],
+    "6218": [
+      "height#6218",
+      "Int16"
+    ],
+    "6219": [
+      "text#6219",
+      "String"
+    ],
+    "6223": [
+      "knob_size#6223",
+      "Byte"
+    ],
+    "6228": [
+      "border_style#6228",
+      "Byte"
+    ],
+    "6232": [
+      "width#6232",
+      "Int16"
+    ],
+    "6233": [
+      "height#6233",
+      "Byte"
+    ],
+    "6239": [
+      "icon_name#6239",
+      "String"
+    ],
+    "6240": [
+      "style#6240",
+      "Int32"
+    ],
+    "6241": [
+      "title#6241",
+      "String"
+    ],
+    "6242": [
+      "title#6242",
+      "String"
+    ],
+    "6243": [
+      "show_title#6243",
+      "Bool"
+    ],
+    "6245": [
+      "brightness#6245",
+      "Byte"
+    ],
+    "6262": [
+      "label_style#6262",
+      "Byte"
+    ],
+    "6266": [
+      "style#6266",
+      "Byte"
+    ],
+    "6267": [
+      "label_style#6267",
+      "Int32"
+    ],
+    "6309": [
+      "is_visible#6309",
+      "Bool"
+    ],
+    "6310": [
+      "is_enabled#6310",
+      "Bool"
+    ],
+    "6400": [
+      "horizontal_alignment#6400",
+      "Byte"
+    ],
+    "6401": [
+      "vertical_alignment#6401",
+      "Byte"
+    ],
+    "6443": [
+      "unconnected_value#6443",
+      "Double"
+    ],
+    "6520": [
+      "color#6520",
+      "Int16"
+    ],
+    "6522": [
+      "title_color#6522",
+      "Byte"
+    ],
+    "6540": [
+      "style#6540",
+      "Byte"
+    ],
+    "6552": [
+      "invert_value#6552",
+      "Bool"
+    ],
+    "6566": [
+      "fft_order#6566",
+      "Byte"
+    ],
+    "6567": [
+      "fft_order#6567",
+      "Byte"
+    ],
+    "6581": [
+      "show_value_bar#6581",
+      "Bool"
+    ],
+    "6694": [
+      "style#6694",
+      "Int32"
+    ],
+    "6719": [
+      "is_selected#6719",
+      "Bool"
+    ],
+    "6738": [
+      "meter_style#6738",
+      "Int32"
+    ],
+    "6739": [
+      "meter_origin#6739",
+      "Int32"
+    ],
+    "6867": [
+      "tooltip_text#6867",
+      "String"
+    ],
+    "6957": [
+      "default_value#6957",
+      "Bool"
+    ],
+    "6958": [
+      "default_value#6958",
+      "Byte"
+    ],
+    "7174": [
+      "exclude_from_graph#7174",
+      "Bool"
+    ],
+    "7489": [
+      "allow_automation#7489",
+      "Bool"
+    ],
+    "7490": [
+      "allow_modulation#7490",
+      "Bool"
+    ],
+    "7526": [
+      "color#7526",
+      "Int16"
+    ],
+    "7527": [
+      "color#7527",
+      "Int32"
+    ],
+    "7528": [
+      "color#7528",
+      "Int16"
+    ],
+    "7530": [
+      "font#7530",
+      "Int32"
+    ],
+    "8557": [
+      "name#8557",
+      "String"
+    ],
+    "8558": [
+      "desc#8558",
+      "String"
+    ],
+    "8559": [
+      "channel_count#8559",
+      "Byte"
+    ],
+    "8560": [
+      "index#8560",
+      "Byte"
+    ],
+    "8561": [
+      "kind#8561",
+      "Byte"
+    ],
+    "8562": [
+      "is_input#8562",
+      "Bool"
+    ],
+    "8563": [
+      "is_compressed_mask#8563",
+      "Int32"
+    ],
+    "8564": [
+      "is_compressable#8564",
+      "Bool"
+    ],
+    "8565": [
+      "event_size#8565",
+      "Byte"
+    ],
+    "8566": [
+      "event_type#8566",
+      "String"
+    ],
+    "9823": [
+      "icon#9823",
+      "String"
+    ],
+    "9824": [
+      "description#9824",
+      "String"
+    ],
+    "10029": [
+      "text_alignment#10029",
+      "Byte"
+    ],
+    "10034": [
+      "value_text#10034",
+      "String"
+    ],
+    "10071": [
+      "is_double_precision#10071",
+      "Bool"
+    ],
+    "10421": [
+      "code_storage#10421",
+      "ByteArray"
+    ],
+    "10543": [
+      "help_id#10543",
+      "String"
+    ],
+    "10546": [
+      "help_location#10546",
+      "Byte"
+    ],
+    "10561": [
+      "should_inherit_name#10561",
+      "Bool"
+    ],
+    "10569": [
+      "show_value_popup#10569",
+      "Bool"
+    ],
+    "10663": [
+      "is_allowed_to_show_maximized_panel#10663",
+      "Bool"
+    ],
+    "10795": [
+      "deprecated#10795",
+      "Bool"
+    ],
+    "11002": [
+      "prevent_parent_from_sleeping#11002",
+      "Bool"
+    ],
+    "11012": [
+      "attribute_id#11012",
+      "Int16"
+    ],
+    "11047": [
+      "analysis_fft_order#11047",
+      "Byte"
+    ],
+    "11110": [
+      "analysis_fft_fall_speed#11110",
+      "Byte"
+    ],
+    "11357": [
+      "code_path#11357",
+      "String"
+    ],
+    "11360": [
+      "use_code_path#11360",
+      "Bool"
+    ],
+    "13354": [
+      "color_tint#13354",
+      "Color"
+    ],
+    "13647": [
+      "device_revision#13647",
+      "Byte"
+    ],
+    "14608": [
+      "prevent_sleep#14608",
+      "Bool"
+    ],
+    "14616": [
+      "is_code_storage_binary_ast#14616",
+      "Bool"
+    ],
+    "16316": [
+      "#16316",
+      "WideString"
+    ],
+    "16667": [
+      "is_periodic#16667",
+      "Bool"
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "id": "halftime",
+  "surface": "device",
+  "status": "live-tested",
+  "identity": {
+    "name": "Halftime",
+    "uuid": "a98f3a6d-978a-5aff-aa7a-6eb7ba3e3ac4",
+    "type": "audio_to_audio",
+    "category": "Audio FX"
+  },
+  "current": {
+    "asOf": "2026-11-13",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.3",
+      "platforms": [
+        "windows-x86_64",
+        "macos-arm64"
+      ]
+    },
+    "builder": "build_hybrid.py",
+    "output": "build/windows-6.1.3/Halftime.bwdevice",
+    "preflightProfile": "bitwig-6.1.3-hybrid",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.3",
+      "artifactSha256": "a1cfae5ca09ec1398e7733030a8e5255b3d97a1e5d06403bfa93dbb58b905ce1"
+    }
+  }
+}

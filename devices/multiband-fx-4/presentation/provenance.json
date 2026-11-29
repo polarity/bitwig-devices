@@ -1,0 +1,8 @@
+{
+  "scope": "Offline source preview with approximate native controls. It does not establish host acceptance.",
+  "kind": "panel-preview",
+  "sourceArtifactSha256": "3cd0a324ccc939d3d9533b4e6f03a7975fc5676714878afb97ac0a81ce622288",
+  "sourceDocumentSha256": "905e6c43086d78492d9353c021c3a2f81f40ab1551298c0d671914f2053de472",
+  "pngSha256": "e8efd3fde9fc90b410bdfffe4b2bcf93e3a2188e2f6ec708d1f80048d2ead2f3",
+  "shaderCount": 0
+}

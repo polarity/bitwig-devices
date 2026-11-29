@@ -1,0 +1,248 @@
+// Original Note FX for Bitwig Studio 6.1.3.
+component chord_arp
+{
+   audio_inport f32 rank_01 = 1.0;
+   audio_inport f32 rank_02 = 3.0;
+   audio_inport f32 rank_03 = 1.0;
+   audio_inport f32 rank_04 = 4.0;
+   audio_inport f32 rank_05 = 1.0;
+   audio_inport f32 rank_06 = 3.0;
+   audio_inport f32 rank_07 = 1.0;
+   audio_inport f32 rank_08 = 4.0;
+   audio_inport f32 rank_09 = 1.0;
+   audio_inport f32 rank_10 = 3.0;
+   audio_inport f32 rank_11 = 1.0;
+   audio_inport f32 rank_12 = 4.0;
+   audio_inport f32 rank_13 = 1.0;
+   audio_inport f32 rank_14 = 3.0;
+   audio_inport f32 rank_15 = 1.0;
+   audio_inport f32 rank_16 = 4.0;
+   audio_inport f32 gate = 0.70;
+   value_inport i32 loop_start = 1;
+   value_inport i32 loop_end = 16;
+   value_inport i32 rank_min = 0;
+   value_inport i32 rank_max = 8;
+   value_inport i32 velocity_scale = 100;
+   value_inport bool transport_playing;
+   audio_inport f64 beat_time;
+   audio_inport f32 beats_per_frame;
+
+   audio_outport f32<4> ui_ranks;
+   audio_outport f32<4> ui_playback;
+   event_outport NoteEvent note_out;
+
+   i32 state_magic = 0;
+   i32[128] hold_count;
+   f32[128] velocity;
+   i32 distinct_pitches = 0;
+   i32 active_key = -1;
+   bool release_requested = false;
+   i32 step_key = -1;
+   i32 step_rank = 0;
+   i32 resolved_rank = 0;
+   f64 gate_end_beat = 0.0;
+   bool clock_running = false;
+   bool clock_reanchor = false;
+   f64 clock_host_beat = 0.0;
+   i64 clock_tick = 0;
+   i32 step = 0;
+   i32 ui_frames = 0;
+   f32<4> display_ranks;
+   f32<4> display_playback;
+
+   void clear_chord()
+   {
+      distinct_pitches = 0;
+      for (i32 key = 0; key < 128; ++key) { hold_count[key] = 0; }
+   }
+
+   // The name identifies the reviewed native proxy route in the note preflight.
+   event_inport NoteEvent note_thru
+   {
+      if (state_magic != 435241)
+      {
+         clear_chord();
+         state_magic = 435241;
+      }
+
+      i32 key = note_thru.key;
+      if (key >= 0 && key < 128)
+      {
+         if (note_thru.type == note_thru.NOTE_ON && note_thru.v > 0.0)
+         {
+            if (hold_count[key] == 0) { distinct_pitches++; }
+            hold_count[key]++;
+            velocity[key] = note_thru.v;
+            ui_frames = 0;
+         }
+         else if ((note_thru.type == note_thru.NOTE_OFF || note_thru.type == note_thru.NOTE_ON)
+                  && hold_count[key] > 0)
+         {
+            hold_count[key]--;
+            if (hold_count[key] == 0) { distinct_pitches--; }
+            if (distinct_pitches == 0)
+            {
+               // Nitro emits NoteEvent structs from process on this frame.
+               release_requested = true;
+               step_key = -1;
+               resolved_rank = 0;
+            }
+            ui_frames = 0;
+         }
+      }
+   }
+
+   i32 rounded(f32 amount, i32 minimum, i32 maximum)
+   {
+      return cast(floor(fmin(fmax(amount, cast(minimum, f32)), cast(maximum, f32)) + 0.5), i32);
+   }
+
+   i32 rank_at(i32 column)
+   {
+      i32 word = cast(display_ranks[0], i32);
+      if (column >= 12) { word = cast(display_ranks[3], i32); }
+      else if (column >= 8) { word = cast(display_ranks[2], i32); }
+      else if (column >= 4) { word = cast(display_ranks[1], i32); }
+      return (word >> (4 * (column % 4))) & 15;
+   }
+
+   bool transport_tick(bool playing, f64 host_beat, f64 increment)
+   {
+      f64 delta = host_beat - clock_host_beat;
+      clock_reanchor = !clock_running || delta < 0.0 || delta > 4.0 * increment;
+      clock_host_beat = host_beat;
+      clock_running = playing;
+      if (!playing) { return false; }
+
+      f64 rounding = 0.000000001;
+      i64 tick = cast(floor((host_beat + rounding) * 4.0), i64);
+      bool due = tick > clock_tick;
+      if (clock_reanchor)
+      {
+         f64 boundary = cast(tick, f64) * 0.25;
+         due = fabs(host_beat - boundary) <= increment + rounding;
+      }
+      if (clock_reanchor || due) { clock_tick = tick; }
+      return due;
+   }
+
+   i32 phase_slot(i64 tick, i32 length)
+   {
+      i32 slot = cast(tick % cast(length, i64), i32);
+      return (slot + length) % length;
+   }
+
+   i32 chord_rank(i32 requested, i32 count)
+   {
+      if (requested == 0 || count == 0) { return 0; }
+      return 1 + (requested - 1) % count;
+   }
+
+   i32 key_at_rank(i32 rank)
+   {
+      if (rank > distinct_pitches) { return -1; }
+      i32 found = 0;
+      for (i32 key = 0; key < 128; ++key)
+      {
+         if (hold_count[key] > 0)
+         {
+            found++;
+            if (found == rank) { return key; }
+         }
+      }
+      return -1;
+   }
+
+   f32 pack_ranks(f32 a, f32 b, f32 c, f32 d)
+   {
+      return cast(rounded(a, 0, 8) + 16 * rounded(b, 0, 8) + 256 * rounded(c, 0, 8)
+                  + 4096 * rounded(d, 0, 8), f32);
+   }
+
+   process
+   {
+      if (state_magic != 435241)
+      {
+         clear_chord();
+         state_magic = 435241;
+      }
+
+      i32 end = loop_end - 1;
+      i32 start = loop_start - 1;
+      if (start > end) { start = end; }
+      f64 increment = cast(beats_per_frame, f64);
+      bool playing = transport_playing && increment > 0.0;
+      bool changed = playing != clock_running;
+      bool due = transport_tick(playing, beat_time, increment);
+      bool refresh_display = ui_frames <= 0 || due || changed || (playing && clock_reanchor);
+      if (refresh_display)
+      {
+         // Snapshot audio ports in process. Nitro helpers only see passed values.
+         display_ranks[0] = pack_ranks(rank_01, rank_02, rank_03, rank_04);
+         display_ranks[1] = pack_ranks(rank_05, rank_06, rank_07, rank_08);
+         display_ranks[2] = pack_ranks(rank_09, rank_10, rank_11, rank_12);
+         display_ranks[3] = pack_ranks(rank_13, rank_14, rank_15, rank_16);
+      }
+
+      if (active_key >= 0 && (release_requested || !playing || clock_reanchor || due || beat_time >= gate_end_beat))
+      {
+         send_emplace note_out release
+         {
+            release.type = release.NOTE_OFF;
+            release.channel = 0;
+            release.key = active_key;
+            release.v = 0.0;
+         }
+         active_key = -1;
+      }
+      release_requested = false;
+      if (!playing || clock_reanchor || due)
+      {
+         step_key = -1;
+         step_rank = 0;
+         resolved_rank = 0;
+         step = start;
+         if (playing) { step = start + phase_slot(clock_tick, end - start + 1); }
+      }
+
+      if (due && velocity_scale > 0)
+      {
+         step_rank = rank_at(step);
+         resolved_rank = chord_rank(step_rank, distinct_pitches);
+         if (resolved_rank > 0)
+         {
+            step_key = key_at_rank(resolved_rank);
+            if (step_key >= 0)
+            {
+               active_key = step_key;
+               // Measure from the grid boundary so a BPM change keeps the gate in beats.
+               gate_end_beat = cast(clock_tick, f64) * 0.25 + 0.25 * cast(fmin(fmax(gate, 0.05), 1.0), f64);
+               send_emplace note_out note
+               {
+                  note.type = note.NOTE_ON;
+                  note.channel = 0;
+                  note.key = active_key;
+                  note.v = velocity[active_key] * (cast(velocity_scale, f32) / 100.0);
+               }
+            }
+         }
+      }
+
+      if (refresh_display)
+      {
+         i32 flags = start + 16 * end + 256 * step + 8192 * resolved_rank;
+         if (playing) { flags = flags + 4096; }
+         display_playback[0] = cast(flags, f32);
+         // Store keys as MIDI + 1 so zero means no pitch. Each word is exact in f32.
+         display_playback[1] = cast((key_at_rank(1) + 1) + 256 * (key_at_rank(2) + 1)
+                                   + 65536 * (key_at_rank(3) + 1), f32);
+         display_playback[2] = cast((key_at_rank(4) + 1) + 256 * (step_key + 1)
+                                   + 65536 * distinct_pitches, f32);
+         display_playback[3] = cast(1 + 2 * step_rank + 32 * rank_min + 512 * rank_max, f32);
+         ui_frames = EC.samplerate / 120;
+      }
+      ui_ranks = display_ranks;
+      ui_playback = display_playback;
+      ui_frames--;
+   }
+}

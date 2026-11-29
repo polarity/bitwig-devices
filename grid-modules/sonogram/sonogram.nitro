@@ -1,0 +1,410 @@
+import "fft/stfft";
+import "window/window";
+
+component Sonogram
+{
+    audio_inport f32<2>[4] input;
+    audio_inport f32 time_window = 2.0;
+    value_inport bool high_resolution = true;
+    value_inport bool reassignment = false;
+    audio_outport f32<2>[4] thru;
+    audio_outport f32<4> packets_low;
+    audio_outport f32<4> packets_high;
+
+    const u32 FAST_SIZE = 2048;
+    const u32 DETAIL_SIZE = 8192;
+    const u32 FAST_HOP = 256;
+    const u32 DETAIL_HOP = 1024;
+    const i32 BASS_BANDS = 11;
+    const i32 REASSIGN_SIZE = 4096;
+    const i32 REASSIGN_HOP = 512;
+    const i32 PENDING_COLUMNS = 64;
+    const f32 REASSIGN_CENTER = (REASSIGN_SIZE.f32 - 1.0) * 0.5;
+    const f32 BIN_HZ = EC.samplerate.f32 / REASSIGN_SIZE.f32;
+    const i32 BANDS = 32;
+    const i32 COLUMNS = 48;
+    const i32 TILES = BANDS / 4;
+    const i32 STATE_READY = 0x536F6E6F;
+    const f32 PI = 3.141592653589793;
+
+    STFFT!<FAST_SIZE, FAST_SIZE - FAST_HOP> fast_left;
+    STFFT!<FAST_SIZE, FAST_SIZE - FAST_HOP> fast_right;
+    STFFT!<DETAIL_SIZE, DETAIL_SIZE - DETAIL_HOP> detail_left;
+    STFFT!<DETAIL_SIZE, DETAIL_SIZE - DETAIL_HOP> detail_right;
+
+    i32 runtime_magic = 0;
+    i32 delay_head = 0;
+    i32 samples_seen = 0;
+    i32 column_samples = 0;
+    i32 column_clock = 0;
+    bool detail = true;
+    bool reassigned = false;
+    bool reassignment_prepared = false;
+    bool spectrum_ready = false;
+    bool bass_ready = false;
+    f32<2>[64] decimator_delay;
+    f32[32] decimator_taps;
+    i32[BANDS] start_bin;
+    i32[BANDS] end_bin;
+    i32[TILES] packets;
+    bool odd = false;
+    f32<4> low_cache = 0.0;
+    f32<4> high_cache = 0.0;
+
+    f32<2>[REASSIGN_SIZE] analysis_samples;
+    f32<4>[REASSIGN_SIZE] analysis_windows;
+    i32[REASSIGN_SIZE] bit_reverse;
+    f32<2>[REASSIGN_SIZE / 2] twiddles;
+    f32<4>[REASSIGN_SIZE] normal_spectrum;
+    f32<4>[REASSIGN_SIZE] time_spectrum;
+    f32<4>[REASSIGN_SIZE] derivative_spectrum;
+    f32[PENDING_COLUMNS * BANDS] pending_power;
+    i32 analysis_head = 0;
+    i32 pending_head = 0;
+    i32 until_analysis = 0;
+    i32 signal_tail = 0;
+
+    void reset()
+    {
+        delay_head = 0;
+        reassignment_prepared = false;
+        column_clock = 0;
+        column_samples = 0;
+        for (i32 index = 0; index < 64; index++) decimator_delay[index] = 0.0;
+        // A symmetric 63-tap Blackman low-pass before 4:1 decimation.
+        f32 total = 0.0;
+        for (i32 index = 0; index < 32; index++)
+        {
+            f32 angle = PI * index.f32 / 31.0;
+            f32 window = 0.42 + 0.5 * cos(angle) + 0.08 * cos(2.0 * angle);
+            f32 offset = fmax(1.0, index.f32);
+            f32 tap = index == 0 ? 0.25 : sin(PI * 0.25 * offset) / (PI * offset);
+            decimator_taps[index] = window * tap;
+            total += decimator_taps[index] * (index == 0 ? 1.0 : 2.0);
+        }
+        for (i32 index = 0; index < 32; index++) decimator_taps[index] /= total;
+    }
+
+    void configure(bool requested_detail)
+    {
+        detail = requested_detail;
+        samples_seen = 0;
+        spectrum_ready = false;
+        bass_ready = false;
+        fast_left.initialize(WindowType.HANNING);
+        fast_right.initialize(WindowType.HANNING);
+        if (detail)
+        {
+            detail_left.initialize(WindowType.HANNING);
+            detail_right.initialize(WindowType.HANNING);
+        }
+        for (i32 band = 0; band < BANDS; band++)
+        {
+            i32 bins = (detail && band < BASS_BANDS ? DETAIL_SIZE : FAST_SIZE).i32;
+            f32 bins_per_hz = bins.f32 / EC.samplerate.f32;
+            f32 low = 20.0 * exp(6.907755279 * band.f32 / BANDS.f32);
+            f32 high = 20.0 * exp(6.907755279 * (band + 1).f32 / BANDS.f32);
+            i32 first = fmax(1.0, ceil(low * bins_per_hz)).i32;
+            i32 last = fmin((bins / 2).f32, ceil(high * bins_per_hz)).i32;
+            if (first == last && low < EC.samplerate.f32 * 0.5)
+            {
+                // A narrow low-frequency band can fall between two FFT bins.
+                first = fmax(1.0, floor(sqrt(low * high) * bins_per_hz + 0.5)).i32;
+                last = first < bins / 2 ? first + 1 : first;
+            }
+            start_bin[band] = first;
+            end_bin[band] = last;
+        }
+    }
+
+    f32<2> decimate(f32<2>[4] block)
+    {
+        for (i32 frame = 0; frame < 4; frame++)
+        {
+            decimator_delay[delay_head] = block[frame];
+            delay_head = (delay_head + 1) % 64;
+        }
+        i32 middle = delay_head + 96;
+        f32<2> sample = decimator_delay[middle % 64] * decimator_taps[0];
+        for (i32 offset = 1; offset < 32; offset++)
+            sample += (decimator_delay[(middle - offset) % 64] +
+                       decimator_delay[(middle + offset) % 64]) * decimator_taps[offset];
+        return sample;
+    }
+
+    f32 power(f32 real, f32 imaginary)
+    {
+        return real * real + imaginary * imaginary;
+    }
+
+    void encode(i32 band, f32 peak)
+    {
+        f32 db = 4.342944819 * log(fmax(0.000000000001, peak * 9.8696044));
+        i32 level = floor(fmax(0.0, fmin(7.0, (db + 78.0) * 0.1)) + 0.5).i32;
+        i32 tile = band / 4;
+        packets[tile] = packets[tile] * 8 + level;
+    }
+
+    f32 pack_pair(i32 first, f32 sign)
+    {
+        // Each tile contributes four 3-bit levels. A signed float holds two tiles.
+        return (1 + packets[first] + 4096 * packets[first + 1]).f32 * sign;
+    }
+
+    void publish_fast(i32 first_band)
+    {
+        f32[FAST_SIZE]& left = fast_left.pull_input_fft();
+        f32[FAST_SIZE]& right = fast_right.pull_input_fft();
+        for (i32 band = first_band; band < BANDS; band++)
+        {
+            f32 peak = 0.0;
+            for (i32 bin = start_bin[band]; bin < end_bin[band]; bin++)
+            {
+                i32 real = bin * 2;
+                peak = fmax(peak, fmax(power(left[real], left[real + 1]), power(right[real], right[real + 1])));
+            }
+            encode(band, peak);
+        }
+    }
+
+    void publish_detail()
+    {
+        f32[DETAIL_SIZE]& left = detail_left.pull_input_fft();
+        f32[DETAIL_SIZE]& right = detail_right.pull_input_fft();
+        for (i32 band = 0; band < BASS_BANDS; band++)
+        {
+            f32 peak = 0.0;
+            for (i32 bin = start_bin[band]; bin < end_bin[band]; bin++)
+            {
+                i32 real = bin * 2;
+                peak = fmax(peak, fmax(power(left[real], left[real + 1]), power(right[real], right[real + 1])));
+            }
+            encode(band, peak);
+        }
+    }
+
+    void prepare_reassignment()
+    {
+        i32 reverse = 0;
+        for (i32 index = 0; index < REASSIGN_SIZE; index++)
+        {
+            bit_reverse[index] = reverse;
+            i32 bit = REASSIGN_SIZE / 2;
+            while (bit > 0 && (reverse & bit) != 0)
+            {
+                reverse ^= bit;
+                bit >>= 1;
+            }
+            reverse ^= bit;
+
+            f32 angle = 2.0 * PI * index.f32 / (REASSIGN_SIZE - 1).f32;
+            f32 window = (0.5 - 0.5 * cos(angle)) / REASSIGN_SIZE.f32;
+            // The derivative window includes -Fs/(2*pi) to yield a shift in Hz.
+            f32 derivative = -0.5 * EC.samplerate.f32 * sin(angle)
+                             / ((REASSIGN_SIZE - 1).f32 * REASSIGN_SIZE.f32);
+            analysis_windows[index] = <window, window * (index.f32 - REASSIGN_CENTER), derivative, 0.0>;
+        }
+        for (i32 bin = 0; bin < REASSIGN_SIZE / 2; bin++)
+        {
+            f32 angle = -2.0 * PI * bin.f32 / REASSIGN_SIZE.f32;
+            twiddles[bin] = <cos(angle), sin(angle)>;
+        }
+        reassignment_prepared = true;
+    }
+
+    void clear_reassignment()
+    {
+        if (!reassignment_prepared) prepare_reassignment();
+        analysis_head = 0;
+        pending_head = 0;
+        until_analysis = 0;
+        signal_tail = 0;
+        samples_seen = 0;
+        for (i32 index = 0; index < PENDING_COLUMNS * BANDS; index++) pending_power[index] = 0.0;
+    }
+
+    void fft(f32<4>[REASSIGN_SIZE]& bins)
+    {
+        // Two complex stereo lanes per butterfly. Input is in bit-reversed order.
+        i32 half_span = 1;
+        while (half_span < REASSIGN_SIZE)
+        {
+            i32 span = 2 * half_span;
+            i32 stride = REASSIGN_SIZE / span;
+            i32 group = 0;
+            while (group < REASSIGN_SIZE)
+            {
+                for (i32 offset = 0; offset < half_span; offset++)
+                {
+                    i32 first = group + offset;
+                    i32 second = first + half_span;
+                    f32<2> twiddle = twiddles[offset * stride];
+                    f32<4> even = bins[first];
+                    f32<4> odd_bin = bins[second];
+                    f32<4> rotated = odd_bin * twiddle[0]
+                        + <-odd_bin[1], odd_bin[0], -odd_bin[3], odd_bin[2]> * twiddle[1];
+                    bins[first] = even + rotated;
+                    bins[second] = even - rotated;
+                }
+                group += span;
+            }
+            half_span = span;
+        }
+    }
+
+    void deposit(f32<2> bin, f32<2> time_bin, f32<2> derivative_bin, f32 center_hz)
+    {
+        f32 energy = power(bin[0], bin[1]);
+        if (!(energy >= 0.000000002)) return;
+        f32 shift = (derivative_bin[1] * bin[0] - derivative_bin[0] * bin[1]) / energy;
+        // Reject unstable ratios and keep the output within the analysis range.
+        if (!(fabs(shift) <= 2.0 * BIN_HZ)) return;
+        f32 hz = center_hz + shift;
+        if (hz < 20.0 || hz >= fmin(20000.0, EC.samplerate.f32 * 0.5)) return;
+
+        // The time ramp is indexed from the oldest sample, so group delay
+        // increases the sample position relative to the window's midpoint.
+        f32 offset = (time_bin[0] * bin[0] + time_bin[1] * bin[1]) / energy;
+        if (!(fabs(offset) <= REASSIGN_CENTER)) return;
+        i32 column = ((column_clock.f32 + REASSIGN_CENTER + offset) / column_samples.f32).i32;
+        if (column >= PENDING_COLUMNS) return;
+
+        i32 band = fmin(BANDS.f32 - 1.0, log(hz / 20.0) * (BANDS.f32 / 6.907755279)).i32;
+        i32 index = ((pending_head + column) % PENDING_COLUMNS) * BANDS + band;
+        // Peak pooling matches the conventional display's level semantics.
+        // Hann normalization compensates for the conventional sqrt-Hann window.
+        pending_power[index] = fmax(pending_power[index], energy * (16.0 / 9.8696044));
+    }
+
+    void reassign_frame()
+    {
+        for (i32 index = 0; index < REASSIGN_SIZE; index++)
+        {
+            f32<2> stereo = analysis_samples[(analysis_head + index) % REASSIGN_SIZE];
+            f32<4> sample = <stereo[0], 0.0, stereo[1], 0.0>;
+            f32<4> window = analysis_windows[index];
+            i32 target = bit_reverse[index];
+            normal_spectrum[target] = sample * window[0];
+            time_spectrum[target] = sample * window[1];
+            derivative_spectrum[target] = sample * window[2];
+        }
+        fft(normal_spectrum);
+        fft(time_spectrum);
+        fft(derivative_spectrum);
+        for (i32 index = 1; index < REASSIGN_SIZE / 2; index++)
+        {
+            f32 hz = index.f32 * BIN_HZ;
+            if (hz >= 20000.0 + 2.0 * BIN_HZ) break;
+            f32<4> bin = normal_spectrum[index];
+            f32<4> timing = time_spectrum[index];
+            f32<4> derivative = derivative_spectrum[index];
+            deposit(<bin[0], bin[1]>, <timing[0], timing[1]>, <derivative[0], derivative[1]>, hz);
+            deposit(<bin[2], bin[3]>, <timing[2], timing[3]>, <derivative[2], derivative[3]>, hz);
+        }
+    }
+
+    bool collect_reassigned(f32<2> sample)
+    {
+        analysis_samples[analysis_head] = sample;
+        analysis_head = (analysis_head + 1) % REASSIGN_SIZE;
+        if (fmax(fabs(sample[0]), fabs(sample[1])) > 0.000001) signal_tail = REASSIGN_SIZE;
+        else if (signal_tail > 0) signal_tail--;
+        if (samples_seen < REASSIGN_SIZE) samples_seen++;
+        if (samples_seen < REASSIGN_SIZE) return false;
+        if (until_analysis == 0)
+        {
+            if (signal_tail > 0) reassign_frame();
+            until_analysis = fmin(REASSIGN_HOP.f32, column_samples.f32).i32;
+        }
+        until_analysis--;
+        return true;
+    }
+
+    void publish_reassigned()
+    {
+        for (i32 band = 0; band < BANDS; band++)
+        {
+            i32 index = pending_head * BANDS + band;
+            encode(band, pending_power[index]);
+            pending_power[index] = 0.0;
+        }
+        pending_head = (pending_head + 1) % PENDING_COLUMNS;
+    }
+
+    void collect_conventional(f32<2> sample)
+    {
+        if (samples_seen < DETAIL_SIZE.i32) samples_seen++;
+        bool fast_ready_left = fast_left.push_input_sample(sample[0]);
+        bool fast_ready_right = fast_right.push_input_sample(sample[1]);
+        if (fast_ready_left && fast_ready_right && samples_seen >= FAST_SIZE.i32) spectrum_ready = true;
+
+        if (detail)
+        {
+            bool ready_left = detail_left.push_input_sample(sample[0]);
+            bool ready_right = detail_right.push_input_sample(sample[1]);
+            if (ready_left && ready_right && samples_seen == DETAIL_SIZE.i32) bass_ready = true;
+        }
+    }
+
+    process
+    {
+        bool starting = runtime_magic != STATE_READY;
+        if (runtime_magic != STATE_READY)
+        {
+            runtime_magic = STATE_READY;
+            reset();
+        }
+
+        f32 seconds = time_window;
+        if (!(seconds >= 0.75)) seconds = 0.75;
+        i32 pending_period = (fmin(seconds, 6.0) * EC.samplerate.f32 / COLUMNS.f32 + 0.5).i32;
+        bool requested_detail = high_resolution && !reassignment;
+        bool resolution_changed = starting || detail != requested_detail || reassigned != reassignment;
+        if (resolution_changed)
+        {
+            reassigned = reassignment;
+            detail = requested_detail;
+            if (!reassigned) configure(detail);
+        }
+        if (resolution_changed || column_samples != pending_period)
+        {
+            column_samples = pending_period;
+            column_clock = 0;
+            low_cache = 0.0;
+            high_cache = 0.0;
+            odd = false;
+            if (reassigned) clear_reassignment();
+        }
+
+        f32<2>[4] block = input;
+        thru = block;
+        f32<2> sample = decimate(block);
+        if (reassigned)
+        {
+            if (collect_reassigned(sample)) column_clock++;
+        }
+        else
+        {
+            collect_conventional(sample);
+            if (spectrum_ready) column_clock++;
+        }
+        if (column_clock >= column_samples)
+        {
+            column_clock -= column_samples;
+            for (i32 tile = 0; tile < TILES; tile++) packets[tile] = 0;
+            if (reassigned) publish_reassigned();
+            else
+            {
+                if (detail && bass_ready) publish_detail();
+                // The unfilled bass packets are zero during the long FFT warm-up.
+                publish_fast(detail ? BASS_BANDS : 0);
+            }
+            odd = !odd;
+            f32 sign = odd ? -1.0 : 1.0;
+            low_cache = <pack_pair(0, sign), pack_pair(2, sign), 0.0, 0.0>;
+            high_cache = <pack_pair(4, sign), pack_pair(6, sign), 0.0, 0.0>;
+        }
+        packets_low = low_cache;
+        packets_high = high_cache;
+    }
+}

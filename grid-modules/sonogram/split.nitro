@@ -1,0 +1,13 @@
+// Each scalar output has a fixed lane, including the analyzer's reset packet.
+component SonogramSplit
+{
+    audio_inport f32<4> frame;
+    audio_outport f32 first;
+    audio_outport f32 second;
+
+    process
+    {
+        first = frame[0];
+        second = frame[1];
+    }
+}

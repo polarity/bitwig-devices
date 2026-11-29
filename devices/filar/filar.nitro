@@ -1,0 +1,276 @@
+// Each voice owns the partial envelopes and a shared note-off release.
+component filar {
+    event_inport NoteEvent note_in {
+        if (note_in.type == note_in.NOTE_ON) {
+            key = note_in.key.f32;
+            held = true;
+            pending_start = true;
+        } else if (note_in.type == note_in.NOTE_OFF) {
+            held = false;
+        }
+    }
+    audio_inport f32<4> levels_01_04;
+    audio_inport f32<4> levels_05_08;
+    audio_inport f32<4> levels_09_12;
+    audio_inport f32<4> levels_13_16;
+    audio_inport f32<4> levels_17_20;
+    audio_inport f32<4> levels_21_24;
+    audio_inport f32<4> levels_25_28;
+    audio_inport f32<4> levels_29_32;
+    audio_inport f32<4> decays_01_04;
+    audio_inport f32<4> decays_05_08;
+    audio_inport f32<4> decays_09_12;
+    audio_inport f32<4> decays_13_16;
+    audio_inport f32<4> decays_17_20;
+    audio_inport f32<4> decays_21_24;
+    audio_inport f32<4> decays_25_28;
+    audio_inport f32<4> decays_29_32;
+    audio_inport f32<8> attacks_01_08;
+    audio_inport f32<8> attacks_09_16;
+    audio_inport f32<8> attacks_17_24;
+    audio_inport f32<8> attacks_25_32;
+    audio_inport f32 attack = 0.30;
+    audio_inport f32 decay = 0.50;
+    audio_inport f32 sustain = 0.80;
+    audio_inport f32 release = 0.40;
+    audio_inport f32 spread = 0.0;
+    audio_inport f32 bend = 0.0;
+    audio_inport f32 rolloff = 0.0;
+    audio_inport f32 tail = 0.0;
+    audio_inport f32 output_db = -6.0;
+    audio_outport f32<2> out_lr;
+    audio_outport f32 voice_active;
+
+    const i32 CONTROL_FRAMES = 16;
+    const f32 LN2 = 0.6931471805599453;
+    const f32 TAU = 6.283185307179586;
+    const f32<4> ZERO = <0.0, 0.0, 0.0, 0.0>;
+    const f32<4> UNITY = <1.0, 1.0, 1.0, 1.0>;
+
+    i32 runtime_magic = 0;
+    bool held = false;
+    bool pending_start = false;
+    bool running = false;
+    f32 key = 69.0;
+    i32 control_left = 0;
+    i32 highest_group = 0;
+    f32 root_step = 0.0;
+    f32 release_gain = 0.0;
+    f32 attack_step = 0.0;
+    f32 decay_step = 0.0;
+    f32 release_step = 0.0;
+    f32 sustain_level = 0.0;
+    f32 output_gain = 0.0;
+    f32 previous_spread = 4.0;
+    f32 previous_bend = 2.0;
+    f32 previous_rolloff = -1.0;
+
+    f32<4>[16] phase;
+    f32<4>[16] increment;
+    f32<4>[16] increment_target;
+    f32<4>[16] increment_delta;
+    f32<4>[16] gain;
+    f32<4>[16] gain_target;
+    f32<4>[16] gain_delta;
+    f32<4>[16] ad_position;
+    f32<4>[16] rolloff_gain;
+    bool[16] active;
+
+    f32 clamp01(f32 x) {
+        return fmax(0.0, fmin(1.0, x));
+    }
+
+    f32 harmonic_ratio(i32 index, f32 spacing, f32 curvature) {
+        if (index == 0) return 1.0;
+        f32 offset = index.f32;
+        if (curvature != 1.0) offset = exp(curvature * log(offset));
+        return 1.0 + spacing * offset;
+    }
+
+    f32 fade_near_nyquist(f32 normalized_hz) {
+        f32 x = clamp01((0.49 - normalized_hz) * 25.0);
+        return x * x * (3.0 - 2.0 * x);
+    }
+
+    f32 scaled_step(f32 global_step, f32 setting) {
+        if (setting >= 1.0) return fmin(1.0, global_step);
+        return fmin(1.0, global_step * exp((1.0 - clamp01(setting)) * 4.0 * LN2));
+    }
+
+    f32 advance_ad(f32 position, f32 attack_ratio, f32 decay_ratio) {
+        if (position >= 2.0) return 2.0;
+        f32 interval = 1.0;
+        if (position < 1.0) {
+            f32 advance = scaled_step(attack_step, attack_ratio);
+            if (position + advance <= 1.0) return position + advance;
+            interval -= (1.0 - position) / advance;
+            position = 1.0;
+        }
+        return fmin(2.0, position + interval * scaled_step(decay_step, decay_ratio));
+    }
+
+    f32<4> four_attacks(f32<8> packed, u32 offset) {
+        return <packed[offset], packed[offset + 1], packed[offset + 2], packed[offset + 3]>;
+    }
+
+    f32 tail_level(i32 harmonic) {
+        f32 slope = 32.0 / harmonic.f32;
+        return 0.12 * slope * slope;
+    }
+
+    f32 wrapped(f32 p) {
+        if (p >= 1.0) return p - 1.0;
+        return p;
+    }
+
+    f32 folded_angle(f32 p) {
+        if (p > 0.5) p -= 1.0;
+        if (p > 0.25) p = 0.5 - p;
+        if (p < -0.25) p = -0.5 - p;
+        return TAU * p;
+    }
+
+    f32 total(f32<4> x) {
+        return x[0] + x[1] + x[2] + x[3];
+    }
+
+    void update_rolloff(f32 amount) {
+        if (amount == previous_rolloff) return;
+        for (i32 group = 0; group < 16; ++group) {
+            // Interpolate in dB between unity and the original full damping.
+            f32 denominator = (24 * group + 9).f32;
+            f32 first = 1.0;
+            if (group > 0) first = exp(-amount * log(denominator));
+            rolloff_gain[group] = <first, exp(-amount * log(denominator + 6.0)),
+                exp(-amount * log(denominator + 12.0)), exp(-amount * log(denominator + 18.0))>;
+        }
+        previous_rolloff = amount;
+    }
+
+    void set_group(i32 group, f32<4> levels, f32<4> decays, f32<4> attacks,
+                   f32 spacing, f32 curvature, bool retune, bool first_tick) {
+        f32<4> hz = increment_target[group];
+        f32<4> old_hz = hz;
+        f32<4> old_gain = gain_target[group];
+        f32<4> new_gain = ZERO;
+        i32 base = 4 * group;
+        if (retune) {
+            hz = <root_step * harmonic_ratio(base, spacing, curvature),
+                  root_step * harmonic_ratio(base + 1, spacing, curvature),
+                  root_step * harmonic_ratio(base + 2, spacing, curvature),
+                  root_step * harmonic_ratio(base + 3, spacing, curvature)>;
+        }
+        for (i32 lane = 0; lane < 4; ++lane) {
+            u32 i = lane.u32;
+            f32 scale = group < 8 ? 1.0 : tail_level(base + lane + 1);
+            f32 position = ad_position[group][i];
+            if (held) position = advance_ad(position, attacks[i], decays[i]);
+            ad_position[group][i] = position;
+            f32 amplitude = fmin(position, 1.0) + (sustain_level - 1.0) * fmax(position - 1.0, 0.0);
+            new_gain[i] = scale * clamp01(levels[i]) * amplitude
+                * fade_near_nyquist(first_tick ? hz[i] : fmax(old_hz[i], hz[i]));
+            increment[group][i] = fmin(first_tick ? hz[i] : old_hz[i], 0.49);
+            increment_delta[group][i] = (fmin(hz[i], 0.49) - increment[group][i]) * 0.0625;
+        }
+        new_gain *= rolloff_gain[group];
+        increment_target[group] = hz;
+        gain[group] = old_gain;
+        gain_target[group] = new_gain;
+        gain_delta[group] = (new_gain - old_gain) * 0.0625;
+        active[group] = total(new_gain) + total(old_gain) > 0.00000001;
+        if (active[group]) highest_group = group + 1;
+    }
+
+    f32 render_group(i32 group) {
+        f32<4> p = phase[group] + increment[group];
+        f32<4> angles = <folded_angle(wrapped(p[0])), folded_angle(wrapped(p[1])),
+                         folded_angle(wrapped(p[2])), folded_angle(wrapped(p[3]))>;
+        f32<4> square = angles * angles;
+        // Ninth-order sine on a folded quarter cycle. Error is below 4e-6.
+        f32<4> wave = angles * (1.0 + square * (-0.1666666666666667
+            + square * (0.00833333333333333 + square * (-0.000198412698412698
+            + square * 0.00000275573192239859))));
+        phase[group] = <wrapped(p[0]), wrapped(p[1]), wrapped(p[2]), wrapped(p[3])>;
+        increment[group] += increment_delta[group];
+        gain[group] += gain_delta[group];
+        return total(wave * gain[group]);
+    }
+
+    process {
+        f32 sample = 0.0;
+        bool first_tick = pending_start;
+        if (runtime_magic != 1179208769) {
+            runtime_magic = 1179208769;
+            previous_rolloff = -1.0;
+            for (i32 group = 0; group < 16; ++group) {
+                phase[group] = ZERO;
+                increment[group] = ZERO;
+                increment_target[group] = ZERO;
+                increment_delta[group] = ZERO;
+                gain[group] = ZERO;
+                gain_target[group] = ZERO;
+                gain_delta[group] = ZERO;
+                ad_position[group] = ZERO;
+                rolloff_gain[group] = UNITY;
+                active[group] = false;
+            }
+        }
+        if (first_tick) {
+            pending_start = false;
+            running = held;
+            release_gain = 1.0;
+            control_left = 0;
+            root_step = 440.0 * exp(LN2 * (key - 69.0) / 12.0) / EC.samplerate;
+            for (i32 group = 0; group < 16; ++group) {
+                phase[group] = ZERO;
+                gain_target[group] = ZERO;
+                ad_position[group] = ZERO;
+            }
+        }
+        if (running) {
+            if (control_left == 0) {
+                f32 s = fmax(-3.0, fmin(3.0, spread));
+                f32 b = fmax(-1.0, fmin(1.0, bend));
+                bool retune = first_tick || s != previous_spread || b != previous_bend;
+                f32 spacing = exp(LN2 * s);
+                f32 curvature = 1.0 + 0.15 * b;
+                update_rolloff(clamp01(rolloff));
+                f32<4> generated = <tail, tail, tail, tail>;
+                attack_step = CONTROL_FRAMES.f32 / (0.0005 * exp(8.29404964010203 * clamp01(attack)) * EC.samplerate);
+                decay_step = CONTROL_FRAMES.f32 / (0.005 * exp(7.60090245954208 * clamp01(decay)) * EC.samplerate);
+                release_step = 1.0 / (0.005 * exp(7.60090245954208 * clamp01(release)) * EC.samplerate);
+                if (first_tick) sustain_level = clamp01(sustain);
+                else if (held) sustain_level += (clamp01(sustain) - sustain_level)
+                    * fmin(1.0, 500.0 * CONTROL_FRAMES.f32 / EC.samplerate);
+                output_gain = 0.125 * exp(0.1151292546497023 * fmax(-36.0, fmin(6.0, output_db)));
+                highest_group = 0;
+                set_group(0, levels_01_04, decays_01_04, four_attacks(attacks_01_08, 0), spacing, curvature, retune, first_tick);
+                set_group(1, levels_05_08, decays_05_08, four_attacks(attacks_01_08, 4), spacing, curvature, retune, first_tick);
+                set_group(2, levels_09_12, decays_09_12, four_attacks(attacks_09_16, 0), spacing, curvature, retune, first_tick);
+                set_group(3, levels_13_16, decays_13_16, four_attacks(attacks_09_16, 4), spacing, curvature, retune, first_tick);
+                set_group(4, levels_17_20, decays_17_20, four_attacks(attacks_17_24, 0), spacing, curvature, retune, first_tick);
+                set_group(5, levels_21_24, decays_21_24, four_attacks(attacks_17_24, 4), spacing, curvature, retune, first_tick);
+                set_group(6, levels_25_28, decays_25_28, four_attacks(attacks_25_32, 0), spacing, curvature, retune, first_tick);
+                set_group(7, levels_29_32, decays_29_32, four_attacks(attacks_25_32, 4), spacing, curvature, retune, first_tick);
+                for (i32 group = 8; group < 16; ++group) {
+                    set_group(group, generated, UNITY, UNITY, spacing, curvature, retune, first_tick);
+                }
+                previous_spread = s;
+                previous_bend = b;
+                control_left = CONTROL_FRAMES;
+            }
+            control_left -= 1;
+
+            for (i32 group = 0; group < highest_group; ++group) {
+                if (active[group]) sample += render_group(group);
+            }
+            sample *= release_gain * output_gain;
+            if (!held) {
+                release_gain = fmax(0.0, release_gain - release_step);
+                running = release_gain > 0.0;
+            }
+        }
+        out_lr = <sample, sample>;
+        voice_active = running ? 1.0 : 0.0;
+    }
+}

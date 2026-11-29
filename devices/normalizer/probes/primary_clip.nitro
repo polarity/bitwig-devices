@@ -1,0 +1,15 @@
+component gain_clipper
+{
+   audio_inport in;
+   audio_inport f32 manual_gain_db;
+   audio_inport f32 auto_gain_db;
+   audio_inport f32 ceiling_dbfs;
+   value_inport bool clip_enabled = true;
+
+   audio_outport out;
+
+   process
+   {
+      out = in;
+   }
+}

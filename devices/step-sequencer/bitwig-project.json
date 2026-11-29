@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.step-sequencer",
+  "name": "Step Sequencer",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "7e56a52c-be6d-5a1f-9921-b988d3fc0bb2",
+    "creator": "Polarity",
+    "category": "Note FX"
+  },
+  "presentation": {
+    "type": "note-generator",
+    "description": "A tempo-synced 16-step note sequencer with per-step gate, velocity, pressure and note rows. Place an instrument after it.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": ["step_sequencer.nitro", "step_value_pack.nitro", "step_dice.nitro"],
+    "sksl": ["panel.sksl", "note_names.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/build.py", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Step Sequencer.bwdevice",
+    "libraryPath": "My Devices/Step Sequencer.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-note-hybrid",
+    "requiredDeviceType": 1,
+    "requiredProxyInputCount": 2,
+    "requiredProxyInputPortClasses": [242, 61],
+    "requiredNoteOutputCount": 1,
+    "requireNativeNoteThru": true,
+    "requiredDrawingAudioOutputs": 2,
+    "requiredDrawingSources": ["step_sequencer", "step_value_pack"],
+    "requiredEventParameterWriter": "step_dice",
+    "requireMainCoreScheduled": true,
+    "expectedSkSLShaders": 2,
+    "requireSkiaCompiler": true,
+    "nitroComponents": [
+      {
+        "source": "step_sequencer.nitro",
+        "componentName": "step_sequencer",
+        "instances": 1,
+        "expectedInputs": 50,
+        "expectedOutputs": 3,
+        "expectedAudioOutputs": 2,
+        "maxDrawingVectors": 2,
+        "isMainAudio": true
+      },
+      {
+        "source": "step_value_pack.nitro",
+        "componentName": "step_value_pack",
+        "instances": 1,
+        "expectedInputs": 24,
+        "expectedOutputs": 2,
+        "expectedAudioOutputs": 2,
+        "maxDrawingVectors": 2
+      },
+      {
+        "source": "step_dice.nitro",
+        "componentName": "step_dice",
+        "instances": 1,
+        "expectedInputs": 22,
+        "expectedOutputs": 49,
+        "expectedAudioOutputs": 0,
+        "maxDrawingVectors": 0
+      }
+    ]
+  }
+}

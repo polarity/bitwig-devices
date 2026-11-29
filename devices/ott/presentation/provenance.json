@@ -1,0 +1,13 @@
+{
+  "scope": "Cropped Bitwig screenshot of the captured build and state. It does not establish host acceptance.",
+  "kind": "screenshot",
+  "sourceCapture": "devices/ott/font-fix-full.png",
+  "sourceCaptureSha256": "2b9913b9c153a116580b0154b222ad401f0ee398680d80f9233b5bd3d7a09e41",
+  "crop": [
+    409,
+    1043,
+    1490,
+    1362
+  ],
+  "pngSha256": "ebdbc35c23fb1ee72334bc4b536a40034c76a3dff7e88b3bec857b77c03ae392"
+}

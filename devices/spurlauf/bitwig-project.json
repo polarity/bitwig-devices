@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.spurlauf",
+  "name": "Spurlauf",
+  "surface": "device",
+  "target": {"platform": "windows-x86_64", "bitwigVersion": "6.1.7"},
+  "identity": {"uuid": "73260486-36c3-4b0c-98de-5f691b1a8ed0", "creator": "Polarity", "category": "Audio FX"},
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Record stereo input and layer four free-running tape or granular loops from one take.",
+    "preview": {"path": "presentation/preview.png", "kind": "panel-preview"}
+  },
+  "sources": {
+    "nitroStorage": "embedded-source",
+    "nitro": ["spurlauf.nitro", "wave_tile.nitro", "mix_controls.nitro", "region_controls.nitro", "quick_controls.nitro"],
+    "sksl": ["display.sksl", "chrome.sksl", "button.sksl", "dial.sksl"]
+  },
+  "adapter": {"type": "external-builder", "argv": ["python", "{workspace}/build.py", "--output", "{output}"]},
+  "output": {"path": "build/windows-6.1.7/Spurlauf.bwdevice", "libraryPath": "My Devices/Spurlauf.bwdevice"},
+  "preflight": {"profile": "source-document", "dspTest": "test_spurlauf.py",
+    "recallSafetyBySource": {"spurlauf.nitro": {
+      "canary": "runtime_magic",
+      "arrays": [{"name": "take", "initialization": "write-before-read",
+        "requiredBeforeFirstAccess": ["length < 0 || length > CAPACITY"],
+        "readGuard": "if (length > 0)"}]
+    }}}
+}

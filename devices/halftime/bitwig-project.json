@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.halftime",
+  "name": "Halftime",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "a98f3a6d-978a-5aff-aa7a-6eb7ba3e3ac4",
+    "creator": "Polarity",
+    "category": "Audio FX"
+  },
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Captures tempo-synced audio loops and changes their tape speed for half-time, pitch-shift and stutter effects.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": ["halftime.nitro", "panel_state.nitro"],
+    "sksl": ["panel.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/../../scripts/editor_adapter.py", "--workspace", "{workspace}", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Halftime.bwdevice",
+    "libraryPath": "My Devices/Halftime.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-hybrid",
+    "expectedNitroInputs": 9,
+    "expectedNitroOutputs": 1,
+    "maxDrawingVectors": 2,
+    "requiredAudioInputSourceClassId": 1371,
+    "requiredDelayCompensationInputSourceClassId": 154,
+    "requiredProxyInputCount": 2,
+    "requireSkiaCompiler": true,
+    "recallSafety": {
+      "canary": "runtime_magic",
+      "arrays": [
+        {
+          "name": "buffer_a",
+          "initialization": "write-before-read",
+          "requiredBeforeFirstAccess": [
+            "write_position < 0 || write_position >= MAX_FRAMES",
+            "write_count < 0 || bar_slot < 0 || bar_slot >= 5"
+          ],
+          "readGuard": "if (has_playback)"
+        },
+        {
+          "name": "buffer_b",
+          "initialization": "write-before-read",
+          "requiredBeforeFirstAccess": [
+            "write_position < 0 || write_position >= MAX_FRAMES",
+            "write_count < 0 || bar_slot < 0 || bar_slot >= 5"
+          ],
+          "readGuard": "if (has_playback)"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,217 @@
+component loudness_controller
+{
+   audio_inport in;
+   audio_inport f32 target_lufs;
+   audio_inport f32 manual_gain_db;
+   value_inport i32 reset_count
+   {
+      if (reset_count > 0)
+         reset_pending = true;
+   }
+   value_inport i32 normalize_count
+   {
+      if (normalize_count > 0)
+         normalize_pending = true;
+   }
+
+   audio_outport out;
+   value_outport f32 current_lufs = -100;
+   value_outport f32 held_max_lufs = -100;
+   event_outport f32 auto_gain_request;
+   audio_outport f32 ready;
+   audio_outport f32 limited;
+
+   const i32 WINDOW_BLOCKS = 30;
+   const f64 LUFS_FLOOR = -100;
+   const f64 GAIN_MIN = -36;
+   const f64 GAIN_MAX = 36;
+   const f64 PI = 3.1415926535897932384626433832795;
+
+   f64 shelf_b0 = 0;
+   f64 shelf_b1 = 0;
+   f64 shelf_b2 = 0;
+   f64 shelf_a1 = 0;
+   f64 shelf_a2 = 0;
+   f64 rlb_a1 = 0;
+   f64 rlb_a2 = 0;
+
+   f64[2] shelf_s1 = zero_init;
+   f64[2] shelf_s2 = zero_init;
+   f64[2] rlb_s1 = zero_init;
+   f64[2] rlb_s2 = zero_init;
+
+   f64[30] energy_blocks = zero_init;
+   i32 block_frames = 1;
+   i32 block_position = 0;
+   i32 write_index = 0;
+   i32 valid_blocks = 0;
+   f64 block_energy = 0;
+   f64 current_value = LUFS_FLOOR;
+   f64 held_value = LUFS_FLOOR;
+   bool reset_pending = false;
+   bool normalize_pending = false;
+   bool ready_state = false;
+   bool limited_state = false;
+   i32 runtime_magic = 0;
+
+   void designKWeighting()
+   {
+      f64 sample_rate = EC.samplerate.f64;
+      f64 shelf_frequency = 1681.974450955533;
+      f64 shelf_gain = 3.999843853973347;
+      f64 shelf_q = 0.7071752369554196;
+      f64 shelf_angle = PI * shelf_frequency / sample_rate;
+      f64 shelf_k = sin(shelf_angle) / cos(shelf_angle);
+      f64 shelf_vh = pow(10.0, shelf_gain / 20.0);
+      f64 shelf_vb = pow(shelf_vh, 0.4996667741545416);
+      f64 shelf_a0 = 1.0 + shelf_k / shelf_q + shelf_k * shelf_k;
+      shelf_b0 =
+         (shelf_vh + shelf_vb * shelf_k / shelf_q + shelf_k * shelf_k) /
+         shelf_a0;
+      shelf_b1 = 2.0 * (shelf_k * shelf_k - shelf_vh) / shelf_a0;
+      shelf_b2 =
+         (shelf_vh - shelf_vb * shelf_k / shelf_q + shelf_k * shelf_k) /
+         shelf_a0;
+      shelf_a1 = 2.0 * (shelf_k * shelf_k - 1.0) / shelf_a0;
+      shelf_a2 =
+         (1.0 - shelf_k / shelf_q + shelf_k * shelf_k) / shelf_a0;
+
+      f64 rlb_frequency = 38.13547087602444;
+      f64 rlb_q = 0.5003270373238773;
+      f64 rlb_angle = PI * rlb_frequency / sample_rate;
+      f64 rlb_k = sin(rlb_angle) / cos(rlb_angle);
+      f64 rlb_a0 = 1.0 + rlb_k / rlb_q + rlb_k * rlb_k;
+      rlb_a1 = 2.0 * (rlb_k * rlb_k - 1.0) / rlb_a0;
+      rlb_a2 = (1.0 - rlb_k / rlb_q + rlb_k * rlb_k) / rlb_a0;
+   }
+
+   void clearMeasurement()
+   {
+      for (i32 channel = 0; channel < 2; ++channel)
+      {
+         shelf_s1[channel] = 0;
+         shelf_s2[channel] = 0;
+         rlb_s1[channel] = 0;
+         rlb_s2[channel] = 0;
+      }
+      for (i32 index = 0; index < WINDOW_BLOCKS; ++index)
+         energy_blocks[index] = 0;
+      block_position = 0;
+      write_index = 0;
+      valid_blocks = 0;
+      block_energy = 0;
+      current_value = LUFS_FLOOR;
+      held_value = LUFS_FLOOR;
+      ready_state = false;
+   }
+
+   init
+   {
+      designKWeighting();
+      block_frames = EC.samplerate / 10;
+      if (block_frames < 1)
+         block_frames = 1;
+      clearMeasurement();
+   }
+
+   reset
+   {
+      designKWeighting();
+      block_frames = EC.samplerate / 10;
+      if (block_frames < 1)
+         block_frames = 1;
+      clearMeasurement();
+      reset_pending = false;
+      normalize_pending = false;
+   }
+
+   process
+   {
+      // Validate process state before any array access, including cold recall.
+      if (runtime_magic != 61301)
+      {
+         designKWeighting();
+         block_frames = EC.samplerate / 10;
+         if (block_frames < 1)
+            block_frames = 1;
+         clearMeasurement();
+         runtime_magic = 61301;
+      }
+      if (write_index < 0 || write_index >= WINDOW_BLOCKS ||
+          valid_blocks < 0 || valid_blocks > WINDOW_BLOCKS ||
+          block_position < 0 || block_position >= block_frames)
+         clearMeasurement();
+      out = in;
+
+      if (reset_pending)
+      {
+         clearMeasurement();
+         send current_lufs LUFS_FLOOR.f32;
+         send held_max_lufs LUFS_FLOOR.f32;
+         reset_pending = false;
+      }
+
+      i32 active_channels = EC.channels;
+      if (active_channels > 2)
+         active_channels = 2;
+      for (i32 channel = 0; channel < active_channels; ++channel)
+      {
+         f64 sample = in[channel].f64;
+         f64 weighted = shelf_b0 * sample + shelf_s1[channel];
+         shelf_s1[channel] =
+            shelf_b1 * sample - shelf_a1 * weighted + shelf_s2[channel];
+         shelf_s2[channel] = shelf_b2 * sample - shelf_a2 * weighted;
+
+         f64 rlb = weighted + rlb_s1[channel];
+         rlb_s1[channel] =
+            -2.0 * weighted - rlb_a1 * rlb + rlb_s2[channel];
+         rlb_s2[channel] = weighted - rlb_a2 * rlb;
+         block_energy += rlb * rlb;
+      }
+      block_position++;
+      if (block_position >= block_frames)
+      {
+         energy_blocks[write_index] = block_energy / block_frames.f64;
+         write_index++;
+         if (write_index >= WINDOW_BLOCKS)
+            write_index = 0;
+         if (valid_blocks < WINDOW_BLOCKS)
+            valid_blocks++;
+         block_position = 0;
+         block_energy = 0;
+
+         if (valid_blocks >= WINDOW_BLOCKS)
+         {
+            f64 window_energy = 0;
+            for (i32 index = 0; index < WINDOW_BLOCKS; ++index)
+               window_energy += energy_blocks[index];
+            window_energy /= WINDOW_BLOCKS.f64;
+            if (window_energy > 0)
+               current_value =
+                  fmax(LUFS_FLOOR, -0.691 + 10.0 * log10(window_energy));
+            else
+               current_value = LUFS_FLOOR;
+            held_value = fmax(held_value, current_value);
+            send current_lufs current_value.f32;
+            send held_max_lufs held_value.f32;
+            ready_state = true;
+         }
+      }
+
+      if (normalize_pending)
+      {
+         if (valid_blocks >= WINDOW_BLOCKS)
+         {
+            f64 requested =
+               target_lufs.f64 - held_value - manual_gain_db.f64;
+            f64 applied = fmax(GAIN_MIN, fmin(GAIN_MAX, requested));
+            send auto_gain_request applied.f32;
+            limited_state = fabs(applied - requested) > 0.000001;
+         }
+         normalize_pending = false;
+      }
+
+      ready = ready_state ? 1 : 0;
+      limited = limited_state ? 1 : 0;
+   }
+}

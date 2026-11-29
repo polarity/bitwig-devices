@@ -1,0 +1,104 @@
+// Original SHARD control artwork. Design space: 784 x 212.
+// audioLow: Mix, selected split count, reserved, reserved.
+uniform float4 audioLow;
+
+float segmentDistance(float2 p, float2 a, float2 b) {
+    float2 direction = b - a;
+    float lengthSquared = max(dot(direction, direction), .0001);
+    return length(p - a - direction * clamp(dot(p - a, direction) / lengthSquared, 0., 1.));
+}
+
+float roundedBox(float2 p, float2 center, float2 size, float radius) {
+    float2 q = abs(p - center) - size + radius;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - radius;
+}
+
+float coverage(float distance, float pixel) {
+    return 1. - smoothstep(-pixel * .65, pixel * .65, distance);
+}
+
+float shardGlyph(float2 p, int glyph) {
+    float distance = 1000.;
+    if (glyph == 0) { // S
+        distance = min(segmentDistance(p, float2(8., 0.), float2(0., 0.)), segmentDistance(p, float2(0., 0.), float2(0., 6.)));
+        distance = min(distance, segmentDistance(p, float2(0., 6.), float2(8., 6.)));
+        distance = min(distance, segmentDistance(p, float2(8., 6.), float2(8., 12.)));
+        distance = min(distance, segmentDistance(p, float2(8., 12.), float2(0., 12.)));
+    } else if (glyph == 1) { // H
+        distance = min(segmentDistance(p, float2(0., 0.), float2(0., 12.)), segmentDistance(p, float2(8., 0.), float2(8., 12.)));
+        distance = min(distance, segmentDistance(p, float2(0., 6.), float2(8., 6.)));
+    } else if (glyph == 2) { // A
+        distance = min(segmentDistance(p, float2(0., 12.), float2(4., 0.)), segmentDistance(p, float2(4., 0.), float2(8., 12.)));
+        distance = min(distance, segmentDistance(p, float2(2., 7.), float2(6., 7.)));
+    } else if (glyph == 3) { // R
+        distance = min(segmentDistance(p, float2(0., 0.), float2(0., 12.)), segmentDistance(p, float2(0., 0.), float2(7., 0.)));
+        distance = min(distance, segmentDistance(p, float2(7., 0.), float2(8., 6.)));
+        distance = min(distance, segmentDistance(p, float2(8., 6.), float2(0., 6.)));
+        distance = min(distance, segmentDistance(p, float2(4., 6.), float2(9., 12.)));
+    } else { // D
+        distance = min(segmentDistance(p, float2(0., 0.), float2(0., 12.)), segmentDistance(p, float2(0., 0.), float2(6., 0.)));
+        distance = min(distance, segmentDistance(p, float2(6., 0.), float2(9., 3.)));
+        distance = min(distance, segmentDistance(p, float2(9., 3.), float2(9., 9.)));
+        distance = min(distance, segmentDistance(p, float2(9., 9.), float2(6., 12.)));
+        distance = min(distance, segmentDistance(p, float2(6., 12.), float2(0., 12.)));
+    }
+    return distance;
+}
+
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy * float2(784., 212.);
+    float pixel = max(784. / iResolution.x, 212. / iResolution.y);
+    float3 background = float3(.055, .068, .086);
+    float3 surface = float3(.074, .092, .116);
+    float3 rail = float3(.16, .20, .25);
+    float3 cyan = float3(.24, .78, .90);
+    float3 violet = float3(.52, .42, .88);
+    float3 ink = float3(.78, .85, .90);
+    float3 col = background;
+
+    float chassis = coverage(roundedBox(p, float2(392., 106.), float2(388., 102.), 8.), pixel);
+    col = mix(col, surface, chassis);
+    float plot = coverage(roundedBox(p, float2(474., 106.), float2(298., 90.), 3.), pixel);
+    col = mix(col, float3(.038, .050, .067), plot);
+    float divider = coverage(abs(p.x - 128.) - .6, pixel);
+    col = mix(col, rail, divider);
+
+    for (int row = 0; row < 5; ++row) {
+        float y = mix(18., 194., float(row) / 4.);
+        float grid = coverage(abs(p.y - y) - .35, pixel) * step(176., p.x) * step(p.x, 772.);
+        col = mix(col, rail, grid * .52);
+    }
+
+    // Angular controls remain visual-only; native Bitwig controls provide hit testing.
+    float splitValue = audioLow.y;
+    float splitIndex = splitValue < 5. ? 0. : (splitValue < 11. ? 1. : (splitValue < 23. ? 2. : (splitValue < 47. ? 3. : 4.)));
+    float mixValue = clamp(audioLow.x, 0., 1.);
+    for (int control = 0; control < 2; ++control) {
+        float2 center = control == 0 ? float2(68., 70.) : float2(68., 144.);
+        float value = control == 0 ? splitIndex / 4. : mixValue;
+        float2 q = p - center;
+        float radius = length(q);
+        float angle = atan(q.x, -q.y);
+        float sweep = mix(-2.35, 2.35, value);
+        float arc = coverage(abs(radius - 18.) - 1.3, pixel) * step(abs(angle), 2.35);
+        col = mix(col, rail, arc);
+        col = mix(col, control == 0 ? violet : cyan, arc * step(angle, sweep));
+        col = mix(col, float3(.035, .045, .058), coverage(radius - 13., pixel));
+        float2 direction = float2(sin(sweep), -cos(sweep));
+        col = mix(col, ink, coverage(segmentDistance(p, center + direction * 5., center + direction * 11.) - 1., pixel));
+    }
+
+    for (int index = 0; index < 5; ++index) {
+        float active = 1. - step(.4, abs(float(index) - splitIndex));
+        float led = coverage(length(p - float2(44. + float(index) * 12., 96.)) - 2.1, pixel);
+        col = mix(col, mix(rail, violet, active), led);
+    }
+
+    // Stroked custom wordmark: SHARD.
+    for (int glyph = 0; glyph < 5; ++glyph) {
+        float2 local = p - float2(39. + float(glyph) * 15., 21.);
+        float mark = coverage(shardGlyph(local, glyph) - .8, pixel);
+        col = mix(col, glyph == 2 ? cyan : ink, mark);
+    }
+    return half4(col, 1.);
+}

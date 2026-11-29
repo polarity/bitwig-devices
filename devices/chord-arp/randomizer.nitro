@@ -1,0 +1,100 @@
+// Randomize writes the ranks inside the selected loop to native parameters.
+component chord_arp_randomizer
+{
+   value_inport i32 loop_start;
+   value_inport i32 loop_end;
+   value_inport i32 rank_min;
+   value_inport i32 rank_max;
+
+   event_outport f32 rank_01;
+   event_outport f32 rank_02;
+   event_outport f32 rank_03;
+   event_outport f32 rank_04;
+   event_outport f32 rank_05;
+   event_outport f32 rank_06;
+   event_outport f32 rank_07;
+   event_outport f32 rank_08;
+   event_outport f32 rank_09;
+   event_outport f32 rank_10;
+   event_outport f32 rank_11;
+   event_outport f32 rank_12;
+   event_outport f32 rank_13;
+   event_outport f32 rank_14;
+   event_outport f32 rank_15;
+   event_outport f32 rank_16;
+
+   i32 random_seed = 19417;
+   i32 available_ranks = 0;
+   i32 available_count = 0;
+   i32 previous_rank = -1;
+
+   f32 draw_rank(i32 low, i32 width)
+   {
+      if (available_count == 0)
+      {
+         available_ranks = (1 << width) - 1;
+         available_count = width;
+      }
+      i32 candidates = available_ranks;
+      i32 candidate_count = available_count;
+      if (candidate_count > 1 && previous_rank >= 0)
+      {
+         i32 last = 1 << previous_rank;
+         if ((candidates & last) != 0)
+         {
+            candidates = candidates ^ last;
+            candidate_count--;
+         }
+      }
+
+      // Draw an ordinal from the remaining ranks, skipping the previous rank
+      // when a fresh set begins. The wide intermediate keeps the generator exact.
+      random_seed = cast((cast(random_seed, i64) * 48271) % 2147483647, i32);
+      i32 ordinal = random_seed % candidate_count;
+      for (i32 rank = 0; rank < width; ++rank)
+      {
+         i32 bit = 1 << rank;
+         if ((candidates & bit) != 0)
+         {
+            if (ordinal == 0)
+            {
+               available_ranks = available_ranks ^ bit;
+               available_count--;
+               previous_rank = rank;
+               return cast(low + rank, f32);
+            }
+            ordinal--;
+         }
+      }
+      return cast(low, f32);
+   }
+
+   event_inport void randomize
+   {
+      i32 start = loop_start;
+      i32 end = loop_end;
+      if (start > end) { start = end; }
+      i32 low = rank_min;
+      i32 high = rank_max;
+      if (low > high) { low = rank_max; high = rank_min; }
+      i32 width = high - low + 1;
+      available_count = 0;
+      previous_rank = -1;
+      if (start <= 1 && end >= 1) { send rank_01 draw_rank(low, width); }
+      if (start <= 2 && end >= 2) { send rank_02 draw_rank(low, width); }
+      if (start <= 3 && end >= 3) { send rank_03 draw_rank(low, width); }
+      if (start <= 4 && end >= 4) { send rank_04 draw_rank(low, width); }
+      if (start <= 5 && end >= 5) { send rank_05 draw_rank(low, width); }
+      if (start <= 6 && end >= 6) { send rank_06 draw_rank(low, width); }
+      if (start <= 7 && end >= 7) { send rank_07 draw_rank(low, width); }
+      if (start <= 8 && end >= 8) { send rank_08 draw_rank(low, width); }
+      if (start <= 9 && end >= 9) { send rank_09 draw_rank(low, width); }
+      if (start <= 10 && end >= 10) { send rank_10 draw_rank(low, width); }
+      if (start <= 11 && end >= 11) { send rank_11 draw_rank(low, width); }
+      if (start <= 12 && end >= 12) { send rank_12 draw_rank(low, width); }
+      if (start <= 13 && end >= 13) { send rank_13 draw_rank(low, width); }
+      if (start <= 14 && end >= 14) { send rank_14 draw_rank(low, width); }
+      if (start <= 15 && end >= 15) { send rank_15 draw_rank(low, width); }
+      if (start <= 16 && end >= 16) { send rank_16 draw_rank(low, width); }
+   }
+}

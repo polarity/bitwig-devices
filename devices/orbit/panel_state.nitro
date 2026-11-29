@@ -1,0 +1,53 @@
+component orbit_panel_state
+{
+    audio_inport f32 frequency_note = 48.0;
+    audio_inport f32 structure = 0.25;
+    audio_inport f32 brightness = 0.5;
+    audio_inport f32 damping = 0.5;
+    audio_inport f32 position = 0.5;
+    value_inport i32 model = 0;
+    value_inport i32 polyphony = 0;
+    value_inport i32 strike_count = 1;
+
+    audio_outport f32<4> ui_controls;
+    audio_outport f32<4> ui_status;
+
+    i32 previous_strike_count = 1;
+    i32 flash_remaining = 0;
+    i32 runtime_magic = 0;
+
+    reset
+    {
+        previous_strike_count = strike_count;
+        flash_remaining = 0;
+        runtime_magic = 1330795572;
+    }
+
+    process
+    {
+        if (runtime_magic != 1330795572)
+        {
+            previous_strike_count = strike_count;
+            flash_remaining = 0;
+            runtime_magic = 1330795572;
+        }
+        if (strike_count != previous_strike_count)
+        {
+            previous_strike_count = strike_count;
+            flash_remaining = fmax(1.0, 0.160 * EC.samplerate.f32).i32;
+        }
+        f32 flash = flash_remaining > 0 ? 1.0 : 0.0;
+        if (flash_remaining > 0)
+            flash_remaining--;
+        ui_controls = <
+            fmax(0.0, fmin(1.0, (frequency_note - 12.0) / 60.0)),
+            fmax(0.0, fmin(1.0, structure)),
+            fmax(0.0, fmin(1.0, brightness)),
+            fmax(0.0, fmin(1.0, damping))>;
+        ui_status = <
+            fmax(0.0, fmin(1.0, position)),
+            fmax(0.0, fmin(2.0, model.f32)) * 0.5,
+            fmax(0.0, fmin(2.0, polyphony.f32)) * 0.5,
+            flash>;
+    }
+}

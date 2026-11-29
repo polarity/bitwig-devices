@@ -1,0 +1,4 @@
+jsonschema==4.26.0
+llvmlite==0.50.0
+scipy==1.18.1
+skia-python==144.0.post2

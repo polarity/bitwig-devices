@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.ott",
+  "name": "OTT",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {"uuid": "505c6e35-43de-5124-b6f6-c4468dce1671", "creator": "Polarity", "category": "Dynamics"},
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Three-band upward and downward compression that lifts quiet details and controls peaks for a dense, bright sound.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "screenshot"
+    }
+  },
+  "sources": {"nitro": ["../../components/ott/ott_v1.nitro"], "sksl": ["panel.sksl"]},
+  "adapter": {"type": "external-builder", "argv": ["python", "{workspace}/../../scripts/editor_adapter.py", "--workspace", "{workspace}", "--output", "{output}"]},
+  "output": {"path": "build/windows-6.1.3/OTT.bwdevice", "libraryPath": "My Devices/OTT.bwdevice"},
+  "preflight": {
+    "profile": "bitwig-6.1.3-hybrid",
+    "expectedNitroInputs": 20,
+    "expectedNitroOutputs": 3,
+    "maxDrawingVectors": 2,
+    "requiredAudioInputSourceClassId": 1371,
+    "requireSkiaCompiler": true
+  }
+}

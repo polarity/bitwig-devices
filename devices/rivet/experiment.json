@@ -1,0 +1,24 @@
+{
+  "id": "rivet-v1",
+  "surface": "device",
+  "status": "offline-verified-current-build",
+  "current": {
+    "asOf": "2026-11-11",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.3",
+      "platforms": [
+        "windows-x86_64",
+        "macos-arm64"
+      ]
+    },
+    "builder": "build_source.py",
+    "output": "build/windows-6.1.3/Rivet.bwdevice",
+    "preflightProfile": "bitwig-6.1.3-event-instrument",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.3",
+      "artifactSha256": "ba05f757099033db7a1007f7a81873deec59b8a09562645241ffa65cecb0386c"
+    }
+  }
+}

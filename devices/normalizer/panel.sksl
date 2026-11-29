@@ -1,0 +1,60 @@
+// Original Normalizer artwork. Geometry constants are supplied by the builder.
+// audioLow: normalized Gain, Target, Ceiling, and Clip enabled.
+uniform float4 audioLow;
+// Second vector input carries the persistent, display-only theme ID.
+uniform float4 audioMedium;
+
+float segmentDistance(float2 p, float2 a, float2 b) {
+    float2 v = b - a;
+    return length(p - a - v * clamp(dot(p - a, v) / dot(v, v), 0., 1.));
+}
+float roundedBox(float2 p, float2 center, float2 size, float radius) {
+    float2 q = abs(p - center) - size + radius;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - radius;
+}
+float coverage(float distance, float pixel) {
+    return 1. - smoothstep(-pixel * .6, pixel * .6, distance);
+}
+float3 dial(float3 col, float2 p, float2 center, float radius,
+            float value, bool bipolar, float pixel, float theme) {
+    float2 q = p - center;
+    float r = length(q);
+    float angle = atan(q.x, -q.y);
+    float sweep = mix(-2.35, 2.35, clamp(value, 0., 1.));
+    float3 accent = theme_accent(theme);
+    float track = coverage(abs(r - radius) - 1.1, pixel) * step(abs(angle), 2.35);
+    float active = bipolar ? step(min(0., sweep), angle) * step(angle, max(0., sweep)) : step(angle, sweep);
+    col = mix(col, theme_track(theme), track);
+    col = mix(col, accent, track * active);
+    for (int i = 0; i < 9; i++) {
+        float a = mix(-2.35, 2.35, float(i) / 8.);
+        float2 direction = float2(sin(a), -cos(a));
+        float tick = coverage(segmentDistance(p, center + direction * (radius + 4.),
+                            center + direction * (radius + 6.5)) - .4, pixel);
+        col = mix(col, theme_tick(theme), tick);
+    }
+    col = mix(col, theme_rim(theme), coverage(r - radius + 5., pixel));
+    float light = clamp((q.y + radius) / (2. * radius), 0., 1.);
+    col = mix(col, mix(theme_knobTop(theme), theme_knobBottom(theme), light),
+              coverage(r - radius + 7., pixel));
+    float2 direction = float2(sin(sweep), -cos(sweep));
+    return mix(col, theme_pointer(theme),
+        coverage(segmentDistance(p, center + direction * (radius - 17.),
+                                 center + direction * (radius - 10.)) - 1., pixel));
+}
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy * DESIGN_SIZE;
+    float pixel = max(DESIGN_SIZE.x / iResolution.x, DESIGN_SIZE.y / iResolution.y);
+    float theme = audioMedium.x;
+    float3 col = theme_background(theme);
+    // One surface encloses controls, buttons and readouts; no internal edge
+    // crosses the Gain readout or Normalize/Reset/Clip row.
+    col = mix(col, theme_surface(theme),
+        coverage(roundedBox(p, float2(176., 117.), float2(168., 91.), 5.), pixel));
+    col = mix(col, theme_divider(theme),
+        coverage(segmentDistance(p, float2(350., 37.), float2(350., 197.)) - .4, pixel));
+    col = dial(col, p, GAIN_CENTER, GAIN_RADIUS, audioLow.x, true, pixel, theme);
+    col = dial(col, p, TARGET_CENTER, TARGET_RADIUS, audioLow.y, false, pixel, theme);
+    col = dial(col, p, CEILING_CENTER, CEILING_RADIUS, audioLow.z, false, pixel, theme);
+    return half4(col, 1.);
+}

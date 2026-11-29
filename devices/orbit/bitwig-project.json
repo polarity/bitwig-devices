@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.orbit",
+  "name": "Orbit",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "3cc5e900-3141-5709-9c75-d1af75cb9119",
+    "creator": "Polarity",
+    "category": "Audio FX"
+  },
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Turns audio or internal strikes into ringing textures with modal, sympathetic-string and nonlinear-string resonators.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "screenshot"
+    }
+  },
+  "sources": {
+    "nitro": ["../../components/orbit/orbit_v1.nitro", "panel_state.nitro", "trigger_counter.nitro"],
+    "sksl": ["panel.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/../../scripts/editor_adapter.py", "--workspace", "{workspace}", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Orbit.bwdevice",
+    "libraryPath": "My Devices/Orbit.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-hybrid",
+    "controlContract": {
+      "schema": 1,
+      "shaderRole": "backdrop-and-trigger-flash",
+      "controls": [
+        {"parameter": "FREQUENCY", "widgetClass": 1687, "knobSize": 3, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["drag", "reset"], "defaultNormalized": 0.6},
+        {"parameter": "STRUCTURE", "widgetClass": 1687, "knobSize": 3, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["drag", "reset"], "defaultNormalized": 0.25},
+        {"parameter": "BRIGHTNESS", "widgetClass": 1687, "knobSize": 2, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["drag", "reset"], "defaultNormalized": 0.5},
+        {"parameter": "DAMPING", "widgetClass": 1687, "knobSize": 2, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["drag", "reset"], "defaultNormalized": 0.5},
+        {"parameter": "POSITION", "widgetClass": 1687, "knobSize": 2, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["drag", "reset"], "defaultNormalized": 0.5},
+        {"parameter": "MODEL", "widgetClass": 1712, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["select"], "defaultNormalized": 0.0, "statesNormalized": [0.0, 0.5, 1.0]},
+        {"parameter": "POLYPHONY", "widgetClass": 1712, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["select"], "defaultNormalized": 0.0, "statesNormalized": [0.0, 0.5, 1.0]},
+        {"parameter": "STRIKE", "widgetClass": 1880, "drawOwners": ["native"], "inputOwner": "native", "gestures": ["trigger"]}
+      ]
+    },
+    "nitroComponents": [
+      {
+        "source": "../../components/orbit/orbit_v1.nitro",
+        "componentName": "orbit_v1",
+        "instances": 1,
+        "expectedInputs": 9,
+        "expectedOutputs": 1,
+        "maxDrawingVectors": 0,
+        "isMainAudio": true
+      },
+      {
+        "source": "panel_state.nitro",
+        "componentName": "orbit_panel_state",
+        "instances": 1,
+        "expectedInputs": 8,
+        "expectedOutputs": 2,
+        "maxDrawingVectors": 2
+      },
+      {
+        "source": "trigger_counter.nitro",
+        "componentName": "orbit_trigger_counter",
+        "instances": 1,
+        "expectedInputs": 1,
+        "expectedOutputs": 1,
+        "maxDrawingVectors": 0
+      }
+    ],
+    "expectedSkSLShaders": 1,
+    "requiredAudioInputSourceClassId": 1371,
+    "requiredDelayCompensationInputSourceClassId": 154,
+    "requiredProxyInputCount": 2,
+    "requireSkiaCompiler": true,
+    "recallSafety": {
+      "canary": "runtime_magic",
+      "arrays": [
+        {"name": "modal_low", "initialization": "explicit-loop"},
+        {"name": "modal_band", "initialization": "explicit-loop"},
+        {"name": "string_write", "initialization": "explicit-loop"},
+        {"name": "string_filled", "initialization": "explicit-loop"},
+        {"name": "string_buffer", "initialization": "write-before-read"}
+      ]
+    }
+  }
+}

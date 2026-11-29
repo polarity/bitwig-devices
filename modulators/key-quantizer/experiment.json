@@ -1,0 +1,30 @@
+{
+  "id": "key-quantizer",
+  "surface": "modulator",
+  "status": "offline-verified-current-build",
+  "identity": {
+    "name": "Key Quantizer",
+    "uuid": "2ada2a61-a4b9-5bb0-981c-eb96d0602828",
+    "category": "Math",
+    "polyphony": "polyphonic by default, native mono/poly switch"
+  },
+  "current": {
+    "asOf": "2026-11-18",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.7",
+      "platforms": [
+        "windows-x86_64"
+      ]
+    },
+    "builder": "build.py",
+    "output": "build/windows-6.1.7/Key Quantizer.bwmodulator",
+    "preflightProfile": "source-document",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.7",
+      "artifactSha256": "78b817eacf82a833db7febfa4fbf5a7738cd93c8af65e29086a5d5db2945eb1f"
+    },
+    "revision": 3
+  }
+}

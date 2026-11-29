@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.shard",
+  "name": "SHARD",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "87e5578c-ea2d-554c-9a8a-262416bf9833",
+    "creator": "Polarity",
+    "category": "Spectral"
+  },
+  "presentation": {
+    "type": "audio-fx",
+    "description": "Shapes audio with 3 to 63 logarithmically spaced spectral gain bands, from broad tonal changes to detailed sculpting.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": ["gain_pack.nitro", "pack_offset_0.nitro", "pack_offset_1.nitro", "pack_offset_2.nitro", "pack_offset_3.nitro", "pack_offset_4.nitro", "pack_offset_5.nitro", "pack_offset_6.nitro", "pack_offset_7.nitro", "panel_state.nitro", "reset_counter.nitro", "reset.nitro", "shard.nitro"],
+    "sksl": ["control.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/../../scripts/editor_adapter.py", "--workspace", "{workspace}", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/SHARD.bwdevice",
+    "libraryPath": "My Devices/SHARD.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-hybrid",
+    "nitroComponents": [
+      {"source": "gain_pack.nitro", "componentName": "shard_gain_pack", "instances": 8, "expectedInputs": 11, "expectedOutputs": 2, "maxDrawingVectors": 2},
+      {"source": "pack_offset_0.nitro", "componentName": "shard_pack_offset_0", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "pack_offset_1.nitro", "componentName": "shard_pack_offset_1", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "pack_offset_2.nitro", "componentName": "shard_pack_offset_2", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "pack_offset_3.nitro", "componentName": "shard_pack_offset_3", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "pack_offset_4.nitro", "componentName": "shard_pack_offset_4", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "pack_offset_5.nitro", "componentName": "shard_pack_offset_5", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "pack_offset_6.nitro", "componentName": "shard_pack_offset_6", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "pack_offset_7.nitro", "componentName": "shard_pack_offset_7", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "panel_state.nitro", "componentName": "shard_panel_state", "instances": 1, "expectedInputs": 2, "expectedOutputs": 1, "maxDrawingVectors": 1},
+      {"source": "reset_counter.nitro", "componentName": "shard_reset_counter", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 0},
+      {"source": "reset.nitro", "componentName": "shard_reset", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "maxDrawingVectors": 1},
+      {"source": "shard.nitro", "componentName": "shard", "instances": 1, "expectedInputs": 19, "expectedOutputs": 1, "maxDrawingVectors": 0, "isMainAudio": true}
+    ],
+    "expectedSkSLShaders": 14,
+    "requiredProcessingDelaySamples": 2048,
+    "requiredAudioInputSourceClassId": 1371,
+    "requiredDelayCompensationInputSourceClassId": 154,
+    "requiredProxyInputCount": 2,
+    "requireSkiaCompiler": true,
+    "recallSafety": {
+      "canary": "runtime_magic",
+      "arrays": [
+        {"name": "bin_band", "initialization": "write-before-read"},
+        {"name": "level", "initialization": "write-before-read"},
+        {"name": "power", "initialization": "write-before-read"},
+        {"name": "count", "initialization": "write-before-read"}
+      ]
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.prism",
+  "name": "Prism",
+  "surface": "device",
+  "target": {
+    "bitwigVersion": "6.1.3",
+    "platform": "windows-x86_64"
+  },
+  "identity": {
+    "uuid": "a3e13c7f-2d34-560d-855b-a4472c9a894b",
+    "creator": "Polarity",
+    "category": "Note FX"
+  },
+  "presentation": {
+    "type": "note-generator",
+    "description": "Generates tempo-synced melodies from weighted scale degrees, with looping patterns, rests, swing and motif variation. Place an instrument after it.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "screenshot"
+    }
+  },
+  "sources": {
+    "nitro": [
+      "../../components/prism/prism_core.nitro"
+    ],
+    "sksl": [
+      "panel.sksl"
+    ]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": [
+      "python",
+      "{workspace}/../../scripts/editor_adapter.py",
+      "--workspace",
+      "{workspace}",
+      "--output",
+      "{output}"
+    ]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Prism.bwdevice",
+    "libraryPath": "My Devices/Prism.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-note-hybrid",
+    "requiredDeviceType": 1,
+    "requiredProxyInputCount": 2,
+    "requiredProxyInputPortClasses": [
+      242,
+      61
+    ],
+    "requiredNoteOutputCount": 1,
+    "requireNativeNoteThru": true,
+    "requiredDrawingAudioOutputs": 2,
+    "requireMainCoreScheduled": true,
+    "expectedSkSLShaders": 1,
+    "requireSkiaCompiler": true,
+    "nitroComponents": [
+      {
+        "source": "../../components/prism/prism_core.nitro",
+        "componentName": "prism_core",
+        "instances": 1,
+        "expectedInputs": 30,
+        "expectedOutputs": 3,
+        "maxDrawingVectors": 2,
+        "isMainAudio": true,
+        "recallSafety": {
+          "canary": "runtime_magic",
+          "arrays": [
+            {
+              "name": "pat_key",
+              "initialization": "write-before-read",
+              "requiredBeforeFirstAccess": [
+                "play_step < 0 || play_step >= PATTERN_CAPACITY"
+              ],
+              "readGuard": "if (play_step < 0 || play_step >= PATTERN_CAPACITY)"
+            },
+            {
+              "name": "pat_velocity",
+              "initialization": "write-before-read",
+              "requiredBeforeFirstAccess": [
+                "play_step < 0 || play_step >= PATTERN_CAPACITY"
+              ],
+              "readGuard": "if (play_step < 0 || play_step >= PATTERN_CAPACITY)"
+            },
+            {
+              "name": "pat_variation",
+              "initialization": "write-before-read",
+              "requiredBeforeFirstAccess": [
+                "play_step < 0 || play_step >= PATTERN_CAPACITY"
+              ],
+              "readGuard": "if (play_step < 0 || play_step >= PATTERN_CAPACITY)"
+            }
+          ]
+        },
+        "expectedAudioOutputs": 2
+      }
+    ]
+  }
+}

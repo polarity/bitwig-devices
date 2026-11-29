@@ -1,0 +1,144 @@
+component VectorscopeBlur
+{
+    audio_inport f32<4> display;
+    audio_outport f32<4> rows_low;
+    audio_outport f32<4> rows_middle;
+    audio_outport f32<4> rows_high;
+
+    const i32 WIDTH = 12;
+    const i32 HEIGHT = 11;
+    const i32 CELLS = WIDTH * HEIGHT;
+    const i32 CAPTURE_INTERVAL = EC.samplerate / 8000;
+    const f32 CAPTURE_GAIN = 480.0 * CAPTURE_INTERVAL.f32 / EC.samplerate.f32;
+    const i32 PUBLISH_INTERVAL = EC.samplerate / 200;
+    const f32 PUBLISH_SECONDS = PUBLISH_INTERVAL.f32 / EC.samplerate.f32;
+    const i32 STATE_READY = 0x5653424C;
+    i32 runtime_magic = 0;
+    bool enabled = false;
+    bool has_phosphor = false;
+    i32 capture_wait = 0;
+    i32 capture_phase = 0;
+    i32 publish_wait = 0;
+    f32<4>[CELLS] energy;
+    f32<4>[4] chroma;
+    i32[HEIGHT] words;
+    i32 colors = 0;
+
+    f32 hue_channel(f32 phase)
+    {
+        f32 position = phase - phase.i32.f32;
+        return 0.0256 + 0.84 * fmin(1.0, fmax(0.0, fabs(position * 6.0 - 3.0) - 1.0));
+    }
+
+    f32<4> beam(f32 hue)
+    {
+        return <hue_channel(hue + 0.333333333), hue_channel(hue + 1.0), hue_channel(hue + 0.666666667), 1.0>;
+    }
+
+    void deposit(i32 x, i32 y, f32 weight, f32<4> ink)
+    {
+        if (weight <= 0.0 || x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return;
+        i32 index = y * WIDTH + x;
+        f32<4> next = energy[index] + ink * (CAPTURE_GAIN * weight);
+        energy[index] = next / fmax(1.0, next[3]);
+        has_phosphor = true;
+    }
+
+    void paint(f32 x, f32 y, f32 hue)
+    {
+        f32 column = (fmin(1.0, fmax(-1.0, x)) + 1.0) * (WIDTH - 1).f32 * 0.5;
+        f32 row = (1.0 - fmin(1.0, fmax(-1.0, y))) * (HEIGHT - 1).f32 * 0.5;
+        i32 left = column.i32;
+        i32 top = row.i32;
+        f32 right_weight = column - left.f32;
+        f32 bottom_weight = row - top.f32;
+        f32<4> ink = beam(hue);
+        deposit(left, top, (1.0 - right_weight) * (1.0 - bottom_weight), ink);
+        deposit(left + 1, top, right_weight * (1.0 - bottom_weight), ink);
+        deposit(left, top + 1, (1.0 - right_weight) * bottom_weight, ink);
+        deposit(left + 1, top + 1, right_weight * bottom_weight, ink);
+    }
+
+    i32 encode_color(f32<4> sum)
+    {
+        if (sum[3] <= 0.0) return 0;
+        // Chroma uses two bits per RGB channel. Intensity travels separately.
+        f32 scale = 3.0 / sum[3];
+        return (sum[0] * scale + 0.5).i32 + 4 * (sum[1] * scale + 0.5).i32
+               + 16 * (sum[2] * scale + 0.5).i32;
+    }
+
+    void publish(f32 decay)
+    {
+        has_phosphor = false;
+        for (i32 region = 0; region < 4; region++) chroma[region] = 0.0;
+        for (i32 row = 0; row < HEIGHT; row++)
+        {
+            i32 word = 0;
+            for (i32 column = WIDTH - 1; column >= 0; column--)
+            {
+                i32 index = row * WIDTH + column;
+                f32<4> sample = energy[index];
+                f32 value = sample[3];
+                word *= 4;
+                if (value >= 0.025)
+                {
+                    word += value >= 0.38 ? 3 : (value >= 0.125 ? 2 : 1);
+                    i32 region = 2 * (row / 6) + column / 6;
+                    chroma[region] += sample;
+                    energy[index] = sample * decay;
+                    has_phosphor = true;
+                }
+                else energy[index] = 0.0;
+            }
+            // Twelve two-bit cells fit in one exact 24-bit float word.
+            words[row] = word;
+        }
+        colors = encode_color(chroma[0]) + 64 * encode_color(chroma[1])
+                 + 4096 * encode_color(chroma[2]) + 262144 * encode_color(chroma[3]);
+    }
+
+    process
+    {
+        f32<4> sample = display;
+        f32 blur_time = sample[3];
+        bool stretch = sample[2] >= 2.0;
+        bool active = blur_time > 0.0;
+        if (runtime_magic != STATE_READY || active != enabled)
+        {
+            runtime_magic = STATE_READY;
+            enabled = active;
+            capture_wait = 0;
+            capture_phase = 0;
+            publish_wait = 0;
+            colors = 0;
+            has_phosphor = false;
+            for (i32 i = 0; i < CELLS; i++) energy[i] = 0.0;
+            for (i32 i = 0; i < 4; i++) chroma[i] = 0.0;
+            for (i32 i = 0; i < HEIGHT; i++) words[i] = 0;
+        }
+        if (active)
+        {
+            if (capture_wait == 0)
+            {
+                paint(sample[0], sample[1], sample[2] - (stretch ? 2.0 : 0.0));
+                // Vary the capture interval by one frame to avoid locking to a tone.
+                i32 phase = (capture_phase * 43) % 127;
+                capture_phase = (capture_phase + 1) % 127;
+                i32 offset = phase < 42 ? -1 : (phase >= 85 ? 1 : 0);
+                capture_wait = CAPTURE_INTERVAL > 1 ? CAPTURE_INTERVAL + offset : 1;
+            }
+            if (publish_wait == 0)
+            {
+                f32 seconds = fmin(10.0, fmax(0.001, blur_time));
+                if (has_phosphor) publish(1.0 / (1.0 + 3.0 * PUBLISH_SECONDS / seconds));
+                publish_wait = PUBLISH_INTERVAL;
+            }
+            capture_wait--;
+            publish_wait--;
+        }
+        rows_low = <words[0].f32, words[1].f32, words[2].f32, words[3].f32>;
+        rows_middle = <words[4].f32, words[5].f32, words[6].f32, words[7].f32>;
+        rows_high = <words[8].f32, words[9].f32, words[10].f32, (colors + 1).f32 * (stretch ? -1.0 : 1.0)>;
+    }
+}

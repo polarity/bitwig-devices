@@ -1,0 +1,61 @@
+// Native widgets own the controls and spectrum bars. The shader draws their backdrop.
+uniform float4 audioLow; // Spread, Bend, Tail, View
+
+float stroke(float distance, float width, float pixel) {
+    return 1. - smoothstep(width, width + pixel, abs(distance));
+}
+
+float panelRect(float2 p, float2 minimum, float2 maximum) {
+    return step(minimum.x, p.x) * step(minimum.y, p.y)
+        * step(p.x, maximum.x) * step(p.y, maximum.y);
+}
+
+half4 main(float2 fragCoord) {
+    float2 design = float2(472., 212.);
+    float2 p = fragCoord / iResolution.xy * design;
+    float pixel = max(design.x / iResolution.x, design.y / iResolution.y);
+    float mode = step(.5, audioLow.w);
+    float3 accent = mix(float3(.44, .81, .77), float3(.94, .65, .40), mode);
+    float3 base = float3(.066, .077, .089);
+    float3 ink = float3(.135, .158, .177);
+    float3 col = base + .026 * (1. - p.y / design.y);
+    col += .0035 * cos(p.y * 3.14159);
+    col = mix(col, accent, .68 * panelRect(p, float2(14., 7.), float2(15.5, 30.)));
+    col = mix(col, ink, .65 * stroke(p.y - 33., .4, pixel));
+    col = mix(col, float3(.037, .046, .057),
+        panelRect(p, float2(16., 35.), float2(456., 96.)));
+
+    if (panelRect(p, float2(19., 48.), float2(453., 84.)) > 0.) {
+        // Five two-octave divisions across the 432 px native spectrum.
+        float gridX = mod(p.x - 20. + 43.2, 86.4) - 43.2;
+        float gridY = mod(p.y - 48. + 6., 12.) - 6.;
+        float grid = max(stroke(gridX, .28, pixel), stroke(gridY, .24, pixel));
+        col = mix(col, ink, .43 * grid);
+        col = mix(col, ink, .85 * stroke(p.y - 83.5, .4, pixel));
+    }
+    col = mix(col, float3(.86, .52, .26), panelRect(p, float2(283., 40.), float2(291., 42.)));
+    float tailOn = smoothstep(0., .12, audioLow.z);
+    col = mix(col, float3(.40, .80, .76), (.45 + .55 * tailOn)
+        * panelRect(p, float2(375., 40.), float2(383., 42.)));
+
+    float faderTop = 100.;
+    float faderBottom = 132.;
+    if (p.y >= faderTop - 1. && p.y <= faderBottom) {
+        float group = clamp(floor((p.x - 16.) / 112.), 0., 3.);
+        float left = 16. + group * 112.;
+        float inside = panelRect(p, float2(left - 1., faderTop - 1.), float2(left + 96., faderBottom));
+        float rail = stroke(p.y - faderTop, .42, pixel) + stroke(p.y - faderBottom + 1., .42, pixel);
+        float line = stroke(mod(p.y - faderTop + 4., 8.) - 4., .22, pixel);
+        col = mix(col, ink, inside * clamp(rail * .54 + line * .32, 0., 1.));
+        float channel = floor((p.x - left) / 12.);
+        float center = left + channel * 12. + 6.;
+        float slot = stroke(p.x - center, .35, pixel) * inside;
+        col = mix(col, ink, slot * .34);
+        col = mix(col, accent, .53 * panelRect(p, float2(16., faderTop), float2(17.2, faderBottom)));
+    }
+    float footerTop = 150.;
+    col = mix(col, float3(.055, .065, .078), panelRect(p, float2(0., footerTop), design));
+    col = mix(col, ink, .64 * stroke(p.y - footerTop, .32, pixel));
+    col = mix(col, ink, .74 * stroke(p.x - 208., .32, pixel) * step(168., p.y) * step(p.y, 204.));
+    return half4(half3(col), 1.);
+}

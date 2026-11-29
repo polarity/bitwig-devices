@@ -1,0 +1,19 @@
+component SpurlaufWaveTile
+{
+    audio_inport f32<4> packet;
+    audio_inport f32 tile_index;
+    value_inport i32 selected_head = 0;
+    audio_outport f32<4> envelope;
+    audio_outport f32<4> trace;
+    f32<4> saved_envelope;
+    f32<4> saved_trace;
+    process
+    {
+        if (packet[0] == tile_index * 2.0)
+            saved_envelope = <packet[1], packet[2], packet[3], tile_index>;
+        if (packet[0] == tile_index * 2.0 + 1.0)
+            saved_trace = <packet[1], packet[2], packet[3], tile_index>;
+        envelope = saved_envelope;
+        trace = <saved_trace[0], saved_trace[1], saved_trace[2], selected_head.f32 + 1.0>;
+    }
+}

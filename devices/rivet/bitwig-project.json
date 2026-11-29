@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.rivet",
+  "name": "Rivet",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "9d3584e3-f858-5191-a53f-2df64f7dcf37",
+    "creator": "Polarity",
+    "category": "Synth"
+  },
+  "presentation": {
+    "type": "instrument",
+    "description": "A monophonic synthesizer with three oscillators, a driven mixer, ladder filter, envelopes, noise and feedback.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": ["../../components/rivet/rivet_v1.nitro"],
+    "sksl": ["panel.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/../../scripts/editor_adapter.py", "--workspace", "{workspace}", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/Rivet.bwdevice",
+    "libraryPath": "My Devices/Rivet.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-event-instrument",
+    "requiredDeviceType": 2,
+    "requiredProxyInputCount": 2,
+    "requiredAudioOutputCount": 1,
+    "requiredEventInputPort": "note_in",
+    "expectedNitroInputs": 44,
+    "expectedNitroOutputs": 1,
+    "maxDrawingVectors": 0,
+    "expectedSkSLShaders": 1,
+    "requireMainCoreNonPolyphonic": true,
+    "requireSkiaCompiler": true,
+    "recallSafety": {
+      "canary": "runtime_magic",
+      "arrays": [{
+        "name": "note_order",
+        "initialization": "write-before-read",
+        "requiredBeforeFirstAccess": ["if (runtime_magic != 5391698)"],
+        "readGuard": "if (runtime_magic != 5391698)"
+      }]
+    }
+  }
+}

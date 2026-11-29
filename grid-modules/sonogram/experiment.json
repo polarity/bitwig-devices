@@ -1,0 +1,33 @@
+{
+  "id": "sonogram",
+  "surface": "grid-module",
+  "status": "offline-candidate",
+  "identity": {
+    "name": "Sonogram",
+    "uuid": "39e52c1c-4642-4f1e-9bc5-83b036beb1c1",
+    "category": "Display"
+  },
+  "current": {
+    "asOf": "2026-11-16",
+    "manifest": "bitwig-project.json",
+    "target": {"bitwigVersion": "6.1.7", "platforms": ["windows-x86_64"]},
+    "preflightProfile": "source-document",
+    "builder": "build.py",
+    "output": "build/windows-6.1.7/Sonogram.bwmodule",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.7",
+      "artifactSha256": "752767f6456730c75e1efc1e0f06349826e9fe3b395f7c1372f90f11dda4ded5"
+    },
+    "offlineEvidence": {
+      "document": "Deterministic build, codec roundtrip, matched Grid port descriptors, acyclic core routing, native inspector bindings and a dedicated scalar feed for every history core.",
+      "compiler": "Exact Windows Bitwig 6.1.7 AST and LLVM verification for all five sources.",
+      "dsp": "Emitted LLVM verifies stereo passthrough, 48-column timing, the 24-column delay, exact paired-packet decoding across the 32-band spectrum, history reset and reassignment. An isolated 1 kHz burst is mapped back to its original time column. The harness substitutes NumPy FFT and Hann window primitives for conventional analysis.",
+      "shader": "Skia compiles all 16 embedded drawings. Raster tests verify bilinear blending at the midpoint and frequency-tile intersection, edge coverage, and 100 Hz and 1 kHz guides.",
+      "headerLayout": "The offline layout test verifies equal jack insets and a centered title at three panel widths.",
+      "inspectorAndHelp": "PANEL025 rejects the 44-unit revision 10 Inspector. The exact Windows 6.1.7 reader reports 39 units for revision 12 and resolves all 13 entries from its adjacent help resource."
+    },
+    "hostStatus": "Revision 12 first-insertion latency, Inspector width and interactive help layout still need a live test."
+  },
+  "live": {"result": null, "restoration": null, "procedure": "LIVE-TEST.md"}
+}

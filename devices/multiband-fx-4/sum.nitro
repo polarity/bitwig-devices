@@ -1,0 +1,17 @@
+component fx4_sum
+{
+    audio_inport f32<2> low;
+    audio_inport f32<2> low_mid;
+    audio_inport f32<2> high_mid;
+    audio_inport f32<2> high;
+    audio_inport f32<2> dry;
+    audio_inport f32 mix = 1.0;
+    audio_outport f32<2> output_lr;
+
+    process
+    {
+        f32<2> wet = (low + low_mid) + (high_mid + high);
+        f32 amount = fmax(0.0, fmin(1.0, mix));
+        output_lr = wet * amount + dry * (1.0 - amount);
+    }
+}

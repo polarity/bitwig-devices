@@ -1,0 +1,29 @@
+// One tile holds eight bands, with the newest three-bit level in each low digit.
+component filar_sonogram_history {
+    audio_inport f32 packet;
+    audio_outport f32<4> low;
+    audio_outport f32<4> high;
+
+    i32 runtime_magic = 0;
+    bool last_row_odd = false;
+    i32[8] column;
+
+    process {
+        if (runtime_magic != 1179208782) {
+            runtime_magic = 1179208782;
+            for (i32 band = 0; band < 8; ++band) column[band] = 0;
+            last_row_odd = false;
+        }
+        bool row_odd = packet < 0.0;
+        if (row_odd != last_row_odd) {
+            last_row_odd = row_odd;
+            i32 word = fabs(packet).i32 - 1;
+            for (i32 band = 0; band < 8; ++band) {
+                column[band] = (column[band] % 2097152) * 8 + word % 8;
+                word /= 8;
+            }
+        }
+        low = <column[0].f32, column[1].f32, column[2].f32, column[3].f32>;
+        high = <column[4].f32, column[5].f32, column[6].f32, column[7].f32>;
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "scope": "Cropped Bitwig screenshot of the captured build and state. It does not establish host acceptance.",
+  "kind": "screenshot",
+  "sourceCapture": "devices/orbit/orbit-ui-final.png",
+  "sourceCaptureSha256": "2fe77f49ddb138293ad84bfe1f91dfd45cb71650da3a801c4396697ec957f3f5",
+  "crop": [
+    409,
+    1043,
+    1179,
+    1362
+  ],
+  "pngSha256": "5c755fef7fc830d0e918cf672fee6b79cd7a8b582cfc6a3a52e292f04b41fa12"
+}

@@ -1,0 +1,1228 @@
+// Original Prism melody generator DSP.
+//
+// Prism is a Bitwig note generator: a self-clocked step sequencer that rolls
+// scale degrees from per-degree weights, constrains them through the host key
+// signature, and emits note-on / note-off events through one NoteEvent port.
+// Every value in this file is original work written for this repository; the
+// decompiled factory modules were used only as a port-ABI and API reference.
+//
+// Reference observations this source depends on (Bitwig 6.1.3, Windows):
+//   * transport_component output 0  = playing flag (Stepwise transportPlaying)
+//   * transport_component output 1  = f64/f32 beat time
+//   * transport_component output 2  = f32 beats per frame
+//   * transport_component output 9  = f64/f32 bar length
+//   * transport_component output 15 = i32 key-signature hash (Note Transpose)
+//   * a note processor may emit events without owning a note input port
+//   * a note device core exposes one NoteEvent event_outport
+
+import "keysig";
+
+component prism_core
+{
+   // Project key. It must be declared before ksig_hash, whose handler fills it.
+   KeySignature ksig;
+
+   const i32 DEGREE_COUNT = 8;
+   const i32 PATTERN_CAPACITY = 64;
+   const i32 PHRASE_STEPS = 16;
+   // Free Mode rolls into this slot and plays it, leaving the phrase intact.
+   const i32 SCRATCH_SLOT = 63;
+
+   // ---------------------------------------------------------------- controls
+
+   // One weight per scale degree, connected to the native probability faders.
+   // Decimal parameter atoms connect to the audio port family (the growl and
+   // rivet contract), so probability and chance controls are audio_inport f32.
+   // Percentage controls arrive normalized (0..1, host unit "%") and are scaled
+   // to the 0..100 working range once per block in process.
+   audio_inport f32 weight0 = 1.00;
+   audio_inport f32 weight1 = 0.55;
+   audio_inport f32 weight2 = 0.65;
+   audio_inport f32 weight3 = 0.75;
+   audio_inport f32 weight4 = 0.70;
+   audio_inport f32 weight5 = 0.45;
+   audio_inport f32 weight6 = 0.35;
+   audio_inport f32 weight7 = 0.25;
+
+   value_inport i32 rate_type = 6;
+   value_inport i32 pattern_length = 16;
+   // 0 = Phrase (play the rolled phrase and its variations), 1 = Free (roll
+   // every step).
+   value_inport i32 mode = 0;
+   value_inport i32 note_length = 1;
+   value_inport i32 note_set = 0;
+   value_inport i32 octave_offset = 2;
+   value_inport bool constrain_scale = true;
+   audio_inport f32 octave = 4.0;
+   audio_inport f32 octave_range = 2.0;
+   audio_inport f32 rest_chance = 0.10;
+   audio_inport f32 swing = 0.00;
+   audio_inport f32 velocity_random = 0.40;
+   audio_inport f32 accent_chance = 0.25;
+   audio_inport f32 repeat_chance = 0.25;
+   audio_inport f32 develop = 0.30;
+
+   // ------------------------------------------------------------- host state
+
+   audio_inport f64 beat_time = 0.0;
+   audio_inport f32 beats_per_frame = 0.0;
+   audio_inport f64 bar_length = 4.0;
+   value_inport bool is_playing;
+   // The host sends the project key as a hash; the factory modules decode it
+   // with setFromHash in this handler. Without it ksig stays chromatic on C.
+   value_inport i32 ksig_hash = 0
+   {
+      ksig.setFromHash(ksig_hash);
+   }
+
+   // -------------------------------------------------------------- interface
+
+   // Two four-lane state vectors feed the drawing surface. The reviewed host
+   // drawing atom consumes lane-per-channel audio ports, so the visible state
+   // is split into two float4 ports instead of one eight-channel port.
+   audio_outport f32<4> ui_a;
+   audio_outport f32<4> ui_b;
+   event_outport NoteEvent note_out;
+
+   // ------------------------------------------------------------------ state
+
+   // A bounded explicit PRNG gives cold recall a defined nonzero state. The
+   // previous zero-initialized host Random could leave every rest roll at zero.
+   i32 random_state = 12345;
+
+   // Host audio ports are read in process. Helpers use these scalar snapshots;
+   // the 6.1.3 JIT does not resolve audio port identifiers inside helpers.
+   f32 current_weight0 = 100.0;
+   f32 current_weight1 = 55.0;
+   f32 current_weight2 = 65.0;
+   f32 current_weight3 = 75.0;
+   f32 current_weight4 = 70.0;
+   f32 current_weight5 = 45.0;
+   f32 current_weight6 = 35.0;
+   f32 current_weight7 = 25.0;
+   f32 current_octave = 4.0;
+   f32 current_octave_range = 2.0;
+   f32 current_rest_chance = 10.0;
+   f32 current_swing = 0.0;
+   f32 current_velocity_random = 40.0;
+   f32 current_accent_chance = 25.0;
+   f32 current_develop = 30.0;
+   f32 current_repeat_chance = 25.0;
+   f32 current_beats_per_frame = 0.0;
+
+   // Project-recall canary. Serialized state is not proven to reinitialize in
+   // the same order on cold recall, so the phrase buffers are written by
+   // start() and revalidated before the first process-time access.
+   i32 runtime_magic = 0;
+
+   // Pending releases are kept as explicit scalars so the state layout stays
+   // flat and independent of array addressing.
+   i32 rel_key0 = -1;
+   i32 rel_ch0 = 0;
+   f64 rel_time0 = 0.0;
+   i32 rel_key1 = -1;
+   i32 rel_ch1 = 0;
+   f64 rel_time1 = 0.0;
+   i32 rel_key2 = -1;
+   i32 rel_ch2 = 0;
+   f64 rel_time2 = 0.0;
+   i32 rel_key3 = -1;
+   i32 rel_ch3 = 0;
+   f64 rel_time3 = 0.0;
+   i32 rel_key4 = -1;
+   i32 rel_ch4 = 0;
+   f64 rel_time4 = 0.0;
+   i32 rel_key5 = -1;
+   i32 rel_ch5 = 0;
+   f64 rel_time5 = 0.0;
+   i32 rel_key6 = -1;
+   i32 rel_ch6 = 0;
+   f64 rel_time6 = 0.0;
+   i32 rel_key7 = -1;
+   i32 rel_ch7 = 0;
+   f64 rel_time7 = 0.0;
+
+   // The original phrase rolled by the dice button: one scale step per slot
+   // (-1 = rest) and its velocity. It is never modified while it plays.
+   i32[PATTERN_CAPACITY] pat_key;
+   f32[PATTERN_CAPACITY] pat_velocity;
+   // The variation that actually plays: the original with some steps replaced.
+   i32[PATTERN_CAPACITY] pat_variation;
+
+   bool clock_running = false;
+   bool clock_reanchor = false;
+   f64 clock_host_beat = 0.0;
+   i32 clock_rate = -1;
+   i64 clock_tick = 0;
+   // play_step is the slot inside the current phrase (0 .. Pattern - 1), never
+   // the absolute transport step, so it always satisfies the slot guard.
+   i32 play_step = 0;
+   // Steps played since the phrase was generated; boundaries only count once
+   // the phrase has actually been heard.
+   i32 pattern_used = 0;
+   // A phrase always holds PHRASE_STEPS rolled slots, so changing Pattern only
+   // changes how many of them play.
+   bool phrase_ready = false;
+   // Seed that generated the current phrase; -1 forces a regeneration.
+   i32 current_seed = -1;
+   // Seed of the phrase to play. Only the regenerate button changes it, so a
+   // restored component state regenerates the same phrase.
+   i32 phrase_seed = 1;
+   // Clicks of the regenerate button, counted by the event handler and
+   // consumed in process.
+   i32 regenerate_count = 0;
+   i32 regenerate_applied = 0;
+
+   // Regenerate button: the native trigger atom fires a void event (the
+   // host-verified FILAR trigger shape). The handler only counts; process
+   // rolls the new phrase.
+   event_inport void regenerate
+   {
+      regenerate_count = regenerate_count + 1;
+   }
+   event_inport NoteEvent note_thru { send note_out note_thru; }
+   // Display state of the host key: tonic pitch class and scale identifier.
+   i32 last_ksig_hash = -2147483647;
+   i32 shown_tonic = 0;
+   i32 shown_scale = 0;
+   i32 visible_step = 0;
+   i32 trigger_flash = 0;
+   // Last rolled degree + 1 for the display; 0 marks a rest.
+   i32 shown_degree = 0;
+   // Helpers stage events; the host only permits send statements in process.
+   i32 pending_count = 0;
+   i32[64] pending_type;
+   i32[64] pending_key;
+   i32[64] pending_channel;
+   f32[64] pending_velocity;
+
+   // ---------------------------------------------------------------- helpers
+
+   f32 limit_f(f32 value, f32 minimum, f32 maximum)
+   {
+      if (value < minimum)
+      {
+         return minimum;
+      }
+      if (value > maximum)
+      {
+         return maximum;
+      }
+      return value;
+   }
+
+   f32 random_unit()
+   {
+      // All intermediate values fit i32, independent of overflow semantics.
+      random_state = ((random_state * 137) + 18731) % 65521;
+      return cast(random_state, f32) / 65521.0;
+   }
+
+   f32 weight_pair(f32 low, f32 high)
+   {
+      f32 a = floor(limit_f(low, 0.0, 1.0) * 255.0 + 0.5);
+      f32 b = floor(limit_f(high, 0.0, 1.0) * 255.0 + 0.5);
+      return a + (256.0 * b);
+   }
+
+   f32 random_signed()
+   {
+      return (random_unit() * 2.0) - 1.0;
+   }
+
+   i32 limit_i(i32 value, i32 minimum, i32 maximum)
+   {
+      if (value < minimum)
+      {
+         return minimum;
+      }
+      if (value > maximum)
+      {
+         return maximum;
+      }
+      return value;
+   }
+
+   f32 degree_weight(i32 degree)
+   {
+      if (degree == 1)
+      {
+         return current_weight1;
+      }
+      if (degree == 2)
+      {
+         return current_weight2;
+      }
+      if (degree == 3)
+      {
+         return current_weight3;
+      }
+      if (degree == 4)
+      {
+         return current_weight4;
+      }
+      if (degree == 5)
+      {
+         return current_weight5;
+      }
+      if (degree == 6)
+      {
+         return current_weight6;
+      }
+      if (degree >= 7)
+      {
+         return current_weight7;
+      }
+      return current_weight0;
+   }
+
+   // Step length in beats for the Rate choice index defined by the builder.
+   f64 step_beats()
+   {
+      if (rate_type == 0)
+      {
+         return 1.0;
+      }
+      if (rate_type == 1)
+      {
+         return 0.5;
+      }
+      if (rate_type == 2)
+      {
+         return 0.25;
+      }
+      if (rate_type == 3)
+      {
+         return 0.125;
+      }
+      if (rate_type == 4)
+      {
+         return 0.75;
+      }
+      if (rate_type == 5)
+      {
+         return 0.375;
+      }
+      if (rate_type == 6)
+      {
+         return 2.0 / 3.0;
+      }
+      if (rate_type == 7)
+      {
+         return 1.0 / 3.0;
+      }
+      if (rate_type == 8)
+      {
+         return 1.0 / 6.0;
+      }
+      return 0.25;
+   }
+
+   // Note length in beats for the selected length choice.
+   f64 length_beats()
+   {
+      if (note_length == 0)
+      {
+         return 0.25;
+      }
+      if (note_length == 2)
+      {
+         return 1.0;
+      }
+      if (note_length == 3)
+      {
+         return 2.0;
+      }
+      if (note_length == 4)
+      {
+         return 4.0;
+      }
+      return 0.5;
+   }
+
+   f64 length_samples()
+   {
+      return fmax(64.0, length_beats() / cast(current_beats_per_frame, f64));
+   }
+
+   bool transport_tick(bool playing, f64 host_beat, f64 increment, i32 rate_index,
+                       f64 step_length, f64 swing_offset)
+   {
+      f64 delta = host_beat - clock_host_beat;
+      clock_reanchor = !clock_running || rate_index != clock_rate
+                       || delta < 0.0 || delta > 4.0 * increment;
+      clock_host_beat = host_beat;
+      clock_running = playing;
+      clock_rate = rate_index;
+      if (!playing) { return false; }
+
+      // Use the audio-rate host beat for this frame, including swing.
+      f64 rounding = 0.000000001;
+      f64 phase = (host_beat + rounding) / step_length;
+      i64 tick = cast(floor(phase), i64);
+      f64 boundary = cast(tick, f64);
+      if (tick % 2 != 0) { boundary = boundary + swing_offset; }
+      if (phase < boundary)
+      {
+         tick--;
+         boundary = cast(tick, f64);
+      }
+      bool due = tick > clock_tick;
+      if (clock_reanchor)
+      {
+         due = fabs(host_beat - boundary * step_length) <= increment + rounding;
+      }
+      if (clock_reanchor || due) { clock_tick = tick; }
+      return due;
+   }
+
+   i32 phase_slot(i64 tick, i32 length)
+   {
+      i32 slot = cast(tick % cast(length, i64), i32);
+      return (slot + length) % length;
+   }
+
+   i32 pattern_limit()
+   {
+      return limit_i(pattern_length, 1, 16);
+   }
+
+   // Weighted roulette over the eight degree weights.
+   i32 roll_degree()
+   {
+      f32 total = 0.0;
+      for (i32 i = 0; i < DEGREE_COUNT; ++i)
+      {
+         f32 w = degree_weight(i);
+         if (w > 0.0)
+         {
+            total = total + w;
+         }
+      }
+      if (total <= 0.0001)
+      {
+         return 0;
+      }
+      f32 target = random_unit() * total;
+      f32 accumulated = 0.0;
+      for (i32 i = 0; i < DEGREE_COUNT; ++i)
+      {
+         f32 w = degree_weight(i);
+         if (w > 0.0)
+         {
+            accumulated = accumulated + w;
+         }
+         if (accumulated >= target)
+         {
+            return i;
+         }
+      }
+      return DEGREE_COUNT - 1;
+   }
+
+   i32 roll_octave()
+   {
+      i32 span = limit_i(cast(current_octave_range, i32), 1, 4);
+      if (span <= 1)
+      {
+         return 0;
+      }
+      i32 pick = cast(floor(random_unit() * cast(span, f32)), i32);
+      return limit_i(pick, 0, span - 1);
+   }
+
+   // Diatonic semitone offset of a scale degree. The eight weights span the
+   // seven-note scale, so degree 7 is the octave above the root.
+   i32 degree_semitone(i32 degree)
+   {
+      if (degree == 1)
+      {
+         return 2;
+      }
+      if (degree == 2)
+      {
+         return 4;
+      }
+      if (degree == 3)
+      {
+         return 5;
+      }
+      if (degree == 4)
+      {
+         return 7;
+      }
+      if (degree == 5)
+      {
+         return 9;
+      }
+      if (degree == 6)
+      {
+         return 11;
+      }
+      if (degree >= 7)
+      {
+         return 12;
+      }
+      return 0;
+   }
+
+   i32 root_key()
+   {
+      // Octave is 0-8 with 4 as the centre; the offset shifts it by whole octaves.
+      i32 base = limit_i(cast(current_octave, i32), 0, 8) + limit_i(octave_offset, 0, 4) - 2;
+      // MIDI octave 4 starts at C4 (60); the previous 36-based offset
+      // placed the default phrase two octaves above the documented range.
+      return limit_i(12 + (12 * limit_i(base, 0, 8)), 0, 115);
+   }
+
+   // Tonic pitch class of the host key signature. The KeySignature field and
+   // the ksig_hash inport follow the host naming convention that factory
+   // modules use to receive the project key.
+   i32 tonic()
+   {
+      i32 root = cast(ksig._rootKey, i32) % 12;
+      if (root < 0)
+      {
+         root = root + 12;
+      }
+      return root;
+   }
+
+   // True when the key signature has at least the two lowest chromatic steps,
+   // i.e. no usable scale is set; degrees then fall back to major intervals.
+   bool key_is_chromatic(i32 base)
+   {
+      i32 one = cast(ksig.transpose(cast(1, i8), cast(base, i16), true), i32) - base;
+      i32 two = cast(ksig.transpose(cast(2, i8), cast(base, i16), true), i32) - base;
+      return one == 1 && two == 2;
+   }
+
+   i32 degree_pitch(i32 degree, i32 octave_index)
+   {
+      i32 base = limit_i(root_key() + tonic() + (12 * octave_index), 0, 115);
+      if (degree >= 7)
+      {
+         return limit_i(base + 12, 0, 127);
+      }
+      if (note_set == 1)
+      {
+         // Chromatic set: weights 1-7 address semitones 0-6 above the tonic.
+         i32 chromatic = limit_i(base + degree, 0, 127);
+         if (!constrain_scale)
+         {
+            return chromatic;
+         }
+         return limit_i(cast(ksig.smartQuantize(cast(chromatic, i16), true), i32), 0, 127);
+      }
+      if (!constrain_scale || key_is_chromatic(base))
+      {
+         return limit_i(base + degree_semitone(degree), 0, 127);
+      }
+      // Diatonic: walk scale steps of the project key from the tonic.
+      i32 stepped = cast(ksig.transpose(cast(degree, i8), cast(base, i16), true), i32);
+      return limit_i(stepped, 0, 127);
+   }
+
+   // A stored phrase step is a scale-step index: degree + 7 * octave. Pitches
+   // are resolved at play time, so key, octave and constraint changes apply to
+   // a looping phrase immediately while its shape stays the same.
+   i32 step_octave(i32 step)
+   {
+      if (step >= 0)
+      {
+         return step / 7;
+      }
+      return -(((-step) + 6) / 7);
+   }
+
+   i32 step_pitch(i32 step)
+   {
+      i32 octave_index = step_octave(step);
+      return degree_pitch(step - (7 * octave_index), octave_index);
+   }
+
+   // Display degree (1-8) of a scale step: the octave above the base octave
+   // lights the eighth wedge, every other step its degree within the octave.
+   i32 step_display(i32 step)
+   {
+      if (step == 7)
+      {
+         return 8;
+      }
+      return (step - (7 * step_octave(step))) + 1;
+   }
+
+   // Scale identifier of the host key, from the semitone offsets of the first
+   // six scale steps: 1 major, 2 minor, 3 dorian, 4 phrygian, 5 lydian,
+   // 6 mixolydian, 7 locrian, 8 harmonic minor, 9 melodic minor, 10 no scale,
+   // 0 any other scale.
+   i32 detect_scale()
+   {
+      i32 base = 60 + tonic();
+      i32 code = 0;
+      for (i32 k = 1; k <= 6; ++k)
+      {
+         i32 offset = cast(ksig.transpose(cast(k, i8), cast(base, i16), true), i32) - base;
+         code = (code * 13) + limit_i(offset, 0, 12);
+      }
+      if (code == 435753) { return 10; }
+      if (code == 869126) { return 1; }
+      if (code == 840551) { return 2; }
+      if (code == 840564) { return 3; }
+      if (code == 469258) { return 4; }
+      if (code == 871323) { return 5; }
+      if (code == 869125) { return 6; }
+      if (code == 469089) { return 7; }
+      if (code == 840552) { return 8; }
+      if (code == 840565) { return 9; }
+      return 0;
+   }
+
+   // ---------------------------------------------------- pending release pool
+
+   void release_store(i32 slot, i32 key, i32 channel, f64 duration)
+   {
+      if (slot == 0)
+      {
+         rel_key0 = key;
+         rel_ch0 = channel;
+         rel_time0 = duration;
+         return;
+      }
+      if (slot == 1)
+      {
+         rel_key1 = key;
+         rel_ch1 = channel;
+         rel_time1 = duration;
+         return;
+      }
+      if (slot == 2)
+      {
+         rel_key2 = key;
+         rel_ch2 = channel;
+         rel_time2 = duration;
+         return;
+      }
+      if (slot == 3)
+      {
+         rel_key3 = key;
+         rel_ch3 = channel;
+         rel_time3 = duration;
+         return;
+      }
+      if (slot == 4)
+      {
+         rel_key4 = key;
+         rel_ch4 = channel;
+         rel_time4 = duration;
+         return;
+      }
+      if (slot == 5)
+      {
+         rel_key5 = key;
+         rel_ch5 = channel;
+         rel_time5 = duration;
+         return;
+      }
+      if (slot == 6)
+      {
+         rel_key6 = key;
+         rel_ch6 = channel;
+         rel_time6 = duration;
+         return;
+      }
+      rel_key7 = key;
+      rel_ch7 = channel;
+      rel_time7 = duration;
+   }
+
+   void release_clear(i32 slot)
+   {
+      if (slot == 0)
+      {
+         rel_key0 = -1;
+      }
+      else if (slot == 1)
+      {
+         rel_key1 = -1;
+      }
+      else if (slot == 2)
+      {
+         rel_key2 = -1;
+      }
+      else if (slot == 3)
+      {
+         rel_key3 = -1;
+      }
+      else if (slot == 4)
+      {
+         rel_key4 = -1;
+      }
+      else if (slot == 5)
+      {
+         rel_key5 = -1;
+      }
+      else if (slot == 6)
+      {
+         rel_key6 = -1;
+      }
+      else
+      {
+         rel_key7 = -1;
+      }
+   }
+
+   f64 release_time(i32 slot)
+   {
+      if (slot == 0)
+      {
+         return rel_time0;
+      }
+      if (slot == 1)
+      {
+         return rel_time1;
+      }
+      if (slot == 2)
+      {
+         return rel_time2;
+      }
+      if (slot == 3)
+      {
+         return rel_time3;
+      }
+      if (slot == 4)
+      {
+         return rel_time4;
+      }
+      if (slot == 5)
+      {
+         return rel_time5;
+      }
+      if (slot == 6)
+      {
+         return rel_time6;
+      }
+      return rel_time7;
+   }
+
+   void release_write(i32 slot, f64 remaining)
+   {
+      if (slot == 0)
+      {
+         rel_time0 = remaining;
+      }
+      else if (slot == 1)
+      {
+         rel_time1 = remaining;
+      }
+      else if (slot == 2)
+      {
+         rel_time2 = remaining;
+      }
+      else if (slot == 3)
+      {
+         rel_time3 = remaining;
+      }
+      else if (slot == 4)
+      {
+         rel_time4 = remaining;
+      }
+      else if (slot == 5)
+      {
+         rel_time5 = remaining;
+      }
+      else if (slot == 6)
+      {
+         rel_time6 = remaining;
+      }
+      else
+      {
+         rel_time7 = remaining;
+      }
+   }
+
+   i32 release_key(i32 slot)
+   {
+      if (slot == 0)
+      {
+         return rel_key0;
+      }
+      if (slot == 1)
+      {
+         return rel_key1;
+      }
+      if (slot == 2)
+      {
+         return rel_key2;
+      }
+      if (slot == 3)
+      {
+         return rel_key3;
+      }
+      if (slot == 4)
+      {
+         return rel_key4;
+      }
+      if (slot == 5)
+      {
+         return rel_key5;
+      }
+      if (slot == 6)
+      {
+         return rel_key6;
+      }
+      return rel_key7;
+   }
+
+   i32 release_channel(i32 slot)
+   {
+      if (slot == 0)
+      {
+         return rel_ch0;
+      }
+      if (slot == 1)
+      {
+         return rel_ch1;
+      }
+      if (slot == 2)
+      {
+         return rel_ch2;
+      }
+      if (slot == 3)
+      {
+         return rel_ch3;
+      }
+      if (slot == 4)
+      {
+         return rel_ch4;
+      }
+      if (slot == 5)
+      {
+         return rel_ch5;
+      }
+      if (slot == 6)
+      {
+         return rel_ch6;
+      }
+      return rel_ch7;
+   }
+
+   i32 take_free_slot()
+   {
+      for (i32 slot = 0; slot < 8; ++slot)
+      {
+         if (release_key(slot) < 0)
+         {
+            return slot;
+         }
+         if (release_time(slot) <= 0.0)
+         {
+            release_clear(slot);
+            return slot;
+         }
+      }
+      // The pool is full: reuse the first slot so no note is left hanging.
+      return 0;
+   }
+
+   void queue_event(i32 event_type, i32 key, i32 channel, f32 velocity)
+   {
+      if (pending_count >= 64)
+      {
+         return;
+      }
+      pending_type[pending_count] = event_type;
+      pending_key[pending_count] = key;
+      pending_channel[pending_count] = channel;
+      pending_velocity[pending_count] = velocity;
+      pending_count = pending_count + 1;
+   }
+
+   void send_release(i32 key, i32 channel)
+   {
+      queue_event(0, key, channel, 0.0);
+   }
+
+   void pool_advance()
+   {
+      for (i32 slot = 0; slot < 8; ++slot)
+      {
+         i32 key = release_key(slot);
+         if (key < 0)
+         {
+            continue;
+         }
+         f64 remaining = release_time(slot) - 1.0;
+         if (remaining > 0.0)
+         {
+            release_write(slot, remaining);
+            continue;
+         }
+         send_release(key, release_channel(slot));
+         release_clear(slot);
+      }
+   }
+
+   void flush_releases()
+   {
+      for (i32 slot = 0; slot < 8; ++slot)
+      {
+         i32 key = release_key(slot);
+         if (key < 0)
+         {
+            continue;
+         }
+         send_release(key, release_channel(slot));
+         release_clear(slot);
+      }
+   }
+
+   // ------------------------------------------------------------ pattern edit
+
+   // Every phrase access goes through one bounded slot so the write-before-read
+   // guard is a single, auditable condition ahead of the first array read.
+   i32 pattern_slot(i32 position)
+   {
+      return limit_i(position, 0, PATTERN_CAPACITY - 1);
+   }
+
+   i32 pattern_key(i32 position)
+   {
+      return pat_key[pattern_slot(position)];
+   }
+
+   f32 pattern_velocity(i32 position)
+   {
+      return pat_velocity[pattern_slot(position)];
+   }
+
+   i32 pattern_variation(i32 position)
+   {
+      return pat_variation[pattern_slot(position)];
+   }
+
+   void pattern_write_variation(i32 position, i32 value)
+   {
+      pat_variation[pattern_slot(position)] = value;
+   }
+
+   void pattern_store(i32 position, i32 key, f32 velocity)
+   {
+      if (position < 0)
+      {
+         return;
+      }
+      if (position >= PATTERN_CAPACITY)
+      {
+         return;
+      }
+      pat_key[pattern_slot(position)] = key;
+      pat_velocity[pattern_slot(position)] = velocity;
+      pattern_write_variation(position, key);
+   }
+
+   void pattern_clear()
+   {
+      for (i32 i = 0; i < PATTERN_CAPACITY; ++i)
+      {
+         pat_key[i] = -1;
+         pat_velocity[i] = 0.0;
+         pat_variation[i] = -1;
+      }
+      pattern_used = 0;
+      phrase_ready = false;
+      current_seed = -1;
+      play_step = 0;
+      visible_step = 0;
+   }
+
+   // One scale step from the degree weights and the octave range.
+   i32 roll_step()
+   {
+      i32 degree = roll_degree();
+      return degree + (7 * roll_octave());
+   }
+
+   // Roll one step into a slot without playing it. A rest stores -1.
+   void roll_into(i32 slot)
+   {
+      if ((random_unit() * 100.0) < limit_f(current_rest_chance, 0.0, 100.0))
+      {
+         pattern_store(slot, -1, 0.0);
+         return;
+      }
+      i32 step = roll_step();
+      f32 base_velocity = 0.72;
+      if ((random_unit() * 100.0) < limit_f(current_accent_chance, 0.0, 100.0))
+      {
+         base_velocity = 0.95;
+      }
+      f32 spread = limit_f(current_velocity_random, 0.0, 100.0) * 0.01;
+      f32 jitter = (random_signed() * 0.5) * spread;
+      pattern_store(slot, step, limit_f(base_velocity + jitter, 0.05, 1.0));
+   }
+
+   // Roll a complete phrase. Every slot is rolled, so a longer Pattern plays
+   // steps of the same phrase instead of discarding it.
+   void generate_phrase()
+   {
+      for (i32 i = 0; i < PHRASE_STEPS; ++i)
+      {
+         roll_into(i);
+      }
+      phrase_ready = true;
+      pattern_used = 0;
+   }
+
+   // Reseed the generator from a phrase seed and roll its phrase.
+   void generate_seeded(i32 seed_value)
+   {
+      random_state = 1 + ((seed_value * 7919) % 65519);
+      generate_phrase();
+   }
+
+   // Derive the next variation from the original phrase. Develop is the
+   // chance that a sounding step is replaced by a fresh roll from the degree
+   // weights; rests and velocities stay. Every variation starts from the
+   // original, so Develop 0 % plays the original exactly and nothing drifts.
+   void develop_variation()
+   {
+      f32 chance = limit_f(current_develop, 0.0, 100.0);
+      for (i32 i = 0; i < PHRASE_STEPS; ++i)
+      {
+         i32 original = pattern_key(i);
+         i32 played = original;
+         if (original >= 0 && (random_unit() * 100.0) < chance)
+         {
+            played = roll_step();
+         }
+         pattern_write_variation(i, played);
+      }
+   }
+
+   // Play a slot from the current variation. Duration follows the Gate.
+   void play_slot(i32 slot, i32 step)
+   {
+      if (step < 0)
+      {
+         shown_degree = 0;
+         return;
+      }
+      shown_degree = step_display(step);
+      i32 key = step_pitch(step);
+      queue_event(1, key, 0, pattern_velocity(slot));
+      i32 voice = take_free_slot();
+      release_store(voice, key, 0, length_samples());
+   }
+
+   // Phrase boundary after the phrase was heard. With Develop at 0 % the
+   // original plays. Otherwise Repeat Chance keeps the last variation and the
+   // rest of the time Develop rolls a new one from the original.
+   void begin_phrase()
+   {
+      if (pattern_used <= 0)
+      {
+         return;
+      }
+      pattern_used = 0;
+      if (current_develop <= 0.0)
+      {
+         for (i32 i = 0; i < PHRASE_STEPS; ++i)
+         {
+            pattern_write_variation(i, pattern_key(i));
+         }
+         return;
+      }
+      if ((random_unit() * 100.0) < limit_f(current_repeat_chance, 0.0, 100.0))
+      {
+         return;
+      }
+      develop_variation();
+   }
+
+   void advance_step(i64 position)
+   {
+      i32 slot = phase_slot(position, pattern_limit());
+      play_step = slot;
+      visible_step = slot;
+      if (!phrase_ready)
+      {
+         generate_phrase();
+      }
+      if (mode == 1)
+      {
+         // Free: roll into the scratch slot and leave the phrase untouched.
+         roll_into(SCRATCH_SLOT);
+         play_slot(SCRATCH_SLOT, pattern_key(SCRATCH_SLOT));
+         return;
+      }
+      if (slot == 0)
+      {
+         begin_phrase();
+      }
+      play_slot(slot, pattern_variation(slot));
+      pattern_used = pattern_used + 1;
+   }
+
+   // ------------------------------------------------------------------ blocks
+
+   start
+   {
+      random_state = 12345;
+      clock_running = false;
+      trigger_flash = 0;
+      pattern_clear();
+      runtime_magic = 1184297805;
+   }
+
+   process
+   {
+      pending_count = 0;
+      current_weight0 = weight0 * 100.0;
+      current_weight1 = weight1 * 100.0;
+      current_weight2 = weight2 * 100.0;
+      current_weight3 = weight3 * 100.0;
+      current_weight4 = weight4 * 100.0;
+      current_weight5 = weight5 * 100.0;
+      current_weight6 = weight6 * 100.0;
+      current_weight7 = weight7 * 100.0;
+      current_octave = octave;
+      current_octave_range = octave_range;
+      current_rest_chance = rest_chance * 100.0;
+      current_swing = swing * 100.0;
+      current_velocity_random = velocity_random * 100.0;
+      current_accent_chance = accent_chance * 100.0;
+      current_develop = develop * 100.0;
+      current_repeat_chance = repeat_chance * 100.0;
+      current_beats_per_frame = beats_per_frame;
+      // Project-recall guard. A recalled project did not prove that state
+      // reinitializes in start() order, so the phrase buffers are cleared and
+      // the recall canary is revalidated before the first pattern access.
+      if (runtime_magic != 1184297805)
+      {
+         random_state = 12345;
+         pattern_clear();
+         runtime_magic = 1184297805;
+      }
+      // Write-before-read guard: play_step < 64 bounds every phrase slot.
+      if (play_step < 0 || play_step >= PATTERN_CAPACITY)
+      {
+         play_step = 0;
+      }
+
+      // A regenerate click picks a new phrase seed. The same seed and settings
+      // always roll the same phrase, so recall regenerates it unchanged.
+      if (regenerate_count != regenerate_applied)
+      {
+         regenerate_applied = regenerate_count;
+         i32 mixed = (phrase_seed * 7919) + random_state + ((regenerate_count % 1000) * 104729);
+         phrase_seed = 1 + (mixed % 65519);
+      }
+      if (phrase_seed != current_seed)
+      {
+         current_seed = phrase_seed;
+         generate_seeded(phrase_seed);
+      }
+
+      // The key display follows the host key signature.
+      if (ksig_hash != last_ksig_hash)
+      {
+         last_ksig_hash = ksig_hash;
+         shown_tonic = tonic();
+         shown_scale = detect_scale();
+      }
+
+      // Keep the release pool sample-accurate inside the block.
+      pool_advance();
+
+      trigger_flash = trigger_flash - 1;
+      if (trigger_flash < 0)
+      {
+         trigger_flash = 0;
+      }
+
+      f64 increment = cast(beats_per_frame, f64);
+      bool playing = is_playing && increment > 0.0;
+      bool was_playing = clock_running;
+      f64 swing_offset = cast(limit_f(current_swing, 0.0, 100.0), f64) * 0.005;
+      bool advance = transport_tick(playing, beat_time, increment, rate_type, step_beats(), swing_offset);
+      if (was_playing && (!playing || clock_reanchor))
+      {
+         flush_releases();
+      }
+      if (playing && clock_reanchor)
+      {
+         visible_step = phase_slot(clock_tick, pattern_limit());
+         shown_degree = 0;
+         trigger_flash = 0;
+      }
+      if (advance)
+      {
+         advance_step(clock_tick);
+         trigger_flash = 6;
+      }
+      if (!playing) { trigger_flash = 0; }
+
+      // Drawing lanes. Weights travel as exact 8-bit pairs, low + 256 * high:
+      //   ui_a = (w1|w2, w3|w4, w5|w6, w7|w8)
+      //   ui_b = (state word, tonic pitch class, scale id, reserved)
+      ui_a[0] = weight_pair(weight0, weight1);
+      ui_a[1] = weight_pair(weight2, weight3);
+      ui_a[2] = weight_pair(weight4, weight5);
+      ui_a[3] = weight_pair(weight6, weight7);
+
+      // Packed state word, exact as an f32 integer (< 2^14):
+      //   bits 0-3   visible step within the phrase
+      //   bit  4     transport playing
+      //   bit  5     trigger flash
+      //   bits 6-9   phrase length - 1
+      //   bits 10-13 last played degree (1-8, 0 = rest or none yet)
+      i32 shown_length = pattern_limit();
+      i32 shown_step = ((visible_step % shown_length) + shown_length) % shown_length;
+      f32 packed = cast(shown_step, f32);
+      if (playing)
+      {
+         packed = packed + 16.0;
+      }
+      if (trigger_flash > 0)
+      {
+         packed = packed + 32.0;
+      }
+      packed = packed + (cast(shown_length - 1, f32) * 64.0);
+      packed = packed + (cast(limit_i(shown_degree, 0, 8), f32) * 1024.0);
+      ui_b[0] = packed;
+      ui_b[1] = cast(shown_tonic, f32);
+      ui_b[2] = cast(shown_scale, f32);
+      ui_b[3] = 0.0;
+
+      for (i32 event_index = 0; event_index < pending_count; ++event_index)
+      {
+         if (pending_type[event_index] == 0)
+         {
+            send_emplace note_out release
+            {
+               release.type = release.NOTE_OFF;
+               release.key = pending_key[event_index];
+               release.channel = pending_channel[event_index];
+               release.v = 0.0;
+            }
+         }
+         else
+         {
+            send_emplace note_out note
+            {
+               note.type = note.NOTE_ON;
+               note.key = pending_key[event_index];
+               note.channel = pending_channel[event_index];
+               note.v = pending_velocity[event_index];
+            }
+         }
+      }
+
+   }
+
+   should_process
+   {
+      return true;
+   }
+}

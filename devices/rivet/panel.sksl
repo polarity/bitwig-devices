@@ -1,0 +1,50 @@
+// Original Rivet procedural panel. Design space: 788 x 212 (4 px/grid row).
+float rect(float2 p, float4 bounds) {
+    return step(bounds.x, p.x) * step(p.x, bounds.x + bounds.z)
+         * step(bounds.y, p.y) * step(p.y, bounds.y + bounds.w);
+}
+float lineMask(float value, float center, float width) {
+    return 1. - smoothstep(width, width + 1.2, abs(value - center));
+}
+float hash21(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy * float2(788., 212.);
+    float3 black = float3(.035, .038, .041);
+    float3 metal = float3(.075, .080, .084);
+    float3 edge = float3(.19, .20, .205);
+    float3 red = float3(.64, .045, .055);
+    float3 woodDark = float3(.105, .044, .021);
+    float3 woodLight = float3(.27, .105, .038);
+    float3 color = metal;
+
+    // Cheap brushed metal: coherent horizontal scratches plus tiny grain.
+    float brush = sin(p.y * 2.7 + sin(p.x * .027) * 1.8) * .5 + .5;
+    float grain = hash21(floor(p * float2(.12, .8)));
+    color += (brush * .012 + grain * .008 - .01);
+    color = mix(color, black, rect(p, float4(16., 5., 756., 202.)) * .32);
+
+    // Procedural wooden cheeks, deliberately not copied from any product.
+    float sides = 1. - step(16., p.x) + step(772., p.x);
+    float knot = sin(p.y * .12 + sin(p.y * .019) * 3. + p.x * .21);
+    float grainLine = .5 + .5 * sin(p.y * .42 + knot * 2.6);
+    color = mix(color, mix(woodDark, woodLight, grainLine * .52), sides);
+    color = mix(color, edge, lineMask(p.x, 16., .45) + lineMask(p.x, 772., .45));
+
+    // Frame, section rails and thin red technical accents.
+    color = mix(color, edge, lineMask(p.y, 5., .45) + lineMask(p.y, 207., .45));
+    float divider = /* SECTION_DIVIDERS */;
+    color = mix(color, float3(.24, .25, .255), clamp(divider, 0., 1.));
+    float redRail = /* SECTION_RAILS */;
+    color = mix(color, red, clamp(redRail, 0., 1.));
+
+    // Small recessed screws.
+    float screw = 0.;
+    float2 a = p - float2(8., 12.); screw += 1. - smoothstep(2.2, 3.2, length(a));
+    float2 b = p - float2(780., 12.); screw += 1. - smoothstep(2.2, 3.2, length(b));
+    float2 c = p - float2(8., 200.); screw += 1. - smoothstep(2.2, 3.2, length(c));
+    float2 d = p - float2(780., 200.); screw += 1. - smoothstep(2.2, 3.2, length(d));
+    color = mix(color, float3(.015, .017, .019), clamp(screw, 0., 1.));
+    return half4(color, 1.);
+}

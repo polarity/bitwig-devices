@@ -1,0 +1,36 @@
+component SonogramTimeDelay
+{
+    audio_inport f32<4> frame;
+    audio_outport f32<4> delayed;
+
+    const i32 HALF_COLUMNS = 24;
+    i32 runtime_magic = 0;
+    i32 cursor = 0;
+    i32 filled = 0;
+    bool previous_odd = false;
+    f32<4> delayed_cache = 0.0;
+    f32<4>[24] frames;
+
+    process
+    {
+        if (runtime_magic != 0x536f6e44 || frame[0] == 0.0)
+        {
+            runtime_magic = 0x536f6e44;
+            cursor = 0;
+            filled = 0;
+            previous_odd = false;
+            delayed_cache = 0.0;
+        }
+        bool odd = frame[0] < 0.0;
+        if (frame[0] != 0.0 && odd != previous_odd)
+        {
+            previous_odd = odd;
+            // Read a slot only after one complete turn has initialized it.
+            if (filled == HALF_COLUMNS) delayed_cache = frames[cursor];
+            else filled++;
+            frames[cursor] = frame;
+            cursor = (cursor + 1) % HALF_COLUMNS;
+        }
+        delayed = delayed_cache;
+    }
+}

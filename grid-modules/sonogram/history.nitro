@@ -1,0 +1,46 @@
+component SonogramHistory
+{
+    audio_inport f32 packet;
+    audio_outport f32<4> recent;
+    audio_outport f32<4> middle;
+    audio_outport f32<4> oldest;
+
+    const i32 STATE_READY = 0x536F4869;
+    i32 runtime_magic = 0;
+    i32[12] history;
+    bool previous_odd = false;
+    bool active = false;
+
+    process
+    {
+        bool blank = packet == 0.0;
+        if (runtime_magic != STATE_READY || (active && blank))
+        {
+            runtime_magic = STATE_READY;
+            for (i32 index = 0; index < 12; index++) history[index] = 0;
+            previous_odd = false;
+        }
+        active = !blank;
+
+        // Absolute packet value minus one packs four levels in base eight.
+        // The sign changes with every column, including successive silent columns.
+        bool odd = packet < 0.0;
+        if (active && odd != previous_odd)
+        {
+            previous_odd = odd;
+            i32 levels = fabs(packet).i32 - 1;
+            for (i32 band = 3; band >= 0; band--)
+            {
+                i32 index = band * 3;
+                history[index + 2] = (history[index + 2] % 2097152) * 8 + history[index + 1] / 2097152;
+                history[index + 1] = (history[index + 1] % 2097152) * 8 + history[index] / 2097152;
+                history[index] = (history[index] % 2097152) * 8 + levels % 8;
+                levels /= 8;
+            }
+        }
+
+        recent = <history[0].f32, history[1].f32, history[2].f32, history[3].f32>;
+        middle = <history[4].f32, history[5].f32, history[6].f32, history[7].f32>;
+        oldest = <history[8].f32, history[9].f32, history[10].f32, history[11].f32>;
+    }
+}

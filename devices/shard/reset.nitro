@@ -1,0 +1,18 @@
+component shard_reset
+{
+    i32 previous_count = 1;
+    event_outport f32 value;
+
+    value_inport i32 reset_count
+    {
+        if (reset_count != previous_count)
+        {
+            previous_count = reset_count;
+            send value 0.0;
+        }
+    }
+
+    process
+    {
+    }
+}

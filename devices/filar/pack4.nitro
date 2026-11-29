@@ -1,0 +1,12 @@
+// Pack four scalar controls after the host evaluates their per-voice modulation.
+component filar_pack4 {
+    audio_inport f32 lane_0;
+    audio_inport f32 lane_1;
+    audio_inport f32 lane_2;
+    audio_inport f32 lane_3;
+    audio_outport f32<4> packed;
+
+    process {
+        packed = <lane_0, lane_1, lane_2, lane_3>;
+    }
+}

@@ -1,0 +1,11 @@
+component shard_panel_state
+{
+    audio_inport f32 mix;
+    value_inport i32 split;
+    audio_outport f32<4> ui;
+
+    process
+    {
+        ui = <mix, split.f32, 0.0, 0.0>;
+    }
+}

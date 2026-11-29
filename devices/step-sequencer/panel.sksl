@@ -1,0 +1,162 @@
+// Shared geometry is injected by the device builder.
+/* PREAMBLE */
+
+uniform float4 audioLow;
+uniform float4 audioMedium;
+
+float box(float2 p, float2 origin, float2 size, float radius)
+{
+    float2 halfSize = size * 0.5;
+    float2 edge = abs(p - origin - halfSize) - halfSize + radius;
+    return length(max(edge, float2(0.0))) + min(max(edge.x, edge.y), 0.0) - radius;
+}
+
+float coverage(float distance, float aa)
+{
+    return 1.0 - smoothstep(-aa, aa, distance);
+}
+
+float3 plate(float3 color, float2 p, float2 origin, float2 size, float radius,
+             float3 face, float3 border, float aa)
+{
+    float edge = box(p, origin, size, radius);
+    color = mix(color, border, coverage(edge, aa));
+    return mix(color, face, coverage(edge + 0.20, aa));
+}
+
+float packedPair(float pair)
+{
+    if (pair < 0.5) return audioLow.x;
+    if (pair < 1.5) return audioLow.y;
+    if (pair < 2.5) return audioLow.z;
+    if (pair < 3.5) return audioLow.w;
+    if (pair < 4.5) return audioMedium.x;
+    if (pair < 5.5) return audioMedium.y;
+    if (pair < 6.5) return audioMedium.z;
+    return audioMedium.w;
+}
+
+float statePair(float pairWord)
+{
+    return floor(pairWord / 4194304.0);
+}
+
+float3 fader(float3 color, float2 p, float2 origin, float level, float3 ink, float aa)
+{
+    color = plate(color, p, origin, FADER_SIZE, 0.60,
+                  float3(0.046, 0.063, 0.086), float3(0.15, 0.20, 0.26), aa);
+    for (int tick = 1; tick <= 3; ++tick)
+    {
+        float y = origin.y + float(tick) * FADER_SIZE.y * 0.25;
+        float rule = coverage(abs(p.y - y) - 0.09, aa);
+        float x = p.x - origin.x;
+        if ((x > 0.62 && x < 1.37) || (x > FADER_SIZE.x - 1.37 && x < FADER_SIZE.x - 0.62))
+            color = mix(color, float3(0.20, 0.25, 0.32), rule);
+    }
+    float h = level * (FADER_SIZE.y - 0.96);
+    if (h > 0.0)
+    {
+        float2 size = float2(3.5, h);
+        float2 fill = origin + float2((FADER_SIZE.x - size.x) * 0.5, FADER_SIZE.y - 0.48 - h);
+        color = mix(color, ink, coverage(box(p, fill, size, min(0.47, h * 0.5)), aa));
+    }
+    return color;
+}
+
+float3 diceFace(float3 color, float2 p, float2 origin, float aa)
+{
+    float3 ink = float3(0.65, 0.73, 0.83);
+    float3 face = float3(0.11, 0.15, 0.21);
+    color = plate(color, p, origin, float2(4.0), 0.68, face, float3(0.21, 0.27, 0.34), aa);
+    float2 die = origin + 1.0;
+    color = plate(color, p, die, float2(2.0), 0.43, face, ink, aa);
+    for (int dot = 0; dot < 3; ++dot)
+    {
+        float2 center = die + float2(0.60 + 0.40 * float(dot), 1.40 - 0.40 * float(dot));
+        color = mix(color, ink, coverage(length(p - center) - 0.15, aa));
+    }
+    return color;
+}
+
+half4 main(float2 coord)
+{
+    float2 p = coord * GRID_SIZE / iResolution.xy;
+    float aa = 0.5 * GRID_SIZE.x / max(1.0, iResolution.x);
+    float start = statePair(audioLow.x) + 4.0 * statePair(audioLow.y);
+    float end = statePair(audioLow.z) + 4.0 * statePair(audioLow.w);
+    float current = statePair(audioMedium.x) + 4.0 * statePair(audioMedium.y);
+    float tail = statePair(audioMedium.z) + 4.0 * statePair(audioMedium.w);
+    bool playing = mod(tail, 2.0) > 0.5;
+    float pulse = floor(tail * 0.5) / 7.0;
+    float3 color = float3(0.059, 0.078, 0.112);
+    float3 line = float3(0.17, 0.22, 0.28);
+    float3 mint = float3(0.36, 0.78, 0.71);
+    float3 amber = float3(1.0, 0.82, 0.50);
+    color = plate(color, p, float2(5.0, 4.6), float2(5.5, 5.5), 1.0,
+                  float3(0.10, 0.17, 0.20), float3(0.21, 0.33, 0.37), aa);
+    for (int bar = 0; bar < 3; ++bar)
+    {
+        float rise = 1.3 + 0.65 * float(bar);
+        float2 base = float2(6.2 + float(bar) * 1.16, 8.75 - rise);
+        color = mix(color, mint, coverage(box(p, base, float2(0.68, rise), 0.10), aa));
+    }
+    for (int card = 0; card < 3; ++card)
+    {
+        color = plate(color, p, HEADER_CARDS + float2(float(card) * HEADER_PITCH, 0.0),
+                      HEADER_SIZE, 0.85, float3(0.094, 0.133, 0.188), line, aa);
+    }
+    for (int lane = 0; lane < 4; ++lane)
+        color = diceFace(color, p, float2(DICE_X, DICE_ROWS[lane]), aa);
+    color = plate(color, p, float2(PATTERN_LEFT, RULER_Y), float2(PATTERN_WIDTH, 4.0),
+                  0.8, float3(0.043, 0.058, 0.079), line, aa);
+    color = plate(color, p, float2(PATTERN_LEFT + start * COLUMN_WIDTH, RULER_Y),
+                  float2((end - start + 1.0) * COLUMN_WIDTH, 4.0), 0.65,
+                  float3(0.10, 0.23, 0.24), float3(0.23, 0.45, 0.43), aa);
+    float offset = p.x - PATTERN_LEFT;
+    if (offset > 1.0 && offset < PATTERN_WIDTH - 1.0 && abs(p.y - RULER_Y - 2.0) < 0.85)
+    {
+        float tick = mod(offset + COLUMN_WIDTH * 0.5, COLUMN_WIDTH) - COLUMN_WIDTH * 0.5;
+        color = mix(color, float3(0.20, 0.33, 0.35), coverage(abs(tick) - 0.10, aa));
+    }
+
+    float column = floor(offset / COLUMN_WIDTH);
+    if (column >= 0.0 && offset < PATTERN_WIDTH && p.y >= 18.5 && p.y <= 49.0)
+    {
+        float x = PATTERN_LEFT + column * COLUMN_WIDTH;
+        if (column < start || column > end)
+            color = float3(0.043, 0.059, 0.083);
+        if (mod(column, 4.0) < 0.5 && column > 0.0)
+            color = mix(color, line, coverage(abs(p.x - x) - 0.085, aa));
+        if (playing && column == current)
+        {
+            color = plate(color, p, float2(x, 18.5), float2(COLUMN_WIDTH, 30.5), 0.8,
+                          mix(float3(0.14, 0.11, 0.095), float3(0.25, 0.17, 0.10), pulse),
+                          mix(amber * 0.74, amber, pulse), aa);
+            float flash = coverage(box(p, float2(x + 0.42, 18.65), float2(COLUMN_WIDTH - 0.84, 0.4), 0.16), aa);
+            color = mix(color, amber, flash * pulse);
+        }
+
+        float pairWord = packedPair(floor(column * 0.5));
+        float word = mod(pairWord, 2048.0);
+        if (mod(column, 2.0) > 0.5)
+            word = mod(floor(pairWord / 2048.0), 2048.0);
+        bool enabled = mod(word, 2.0) > 0.5;
+        float velocity = mod(floor(word * 0.5), 32.0) / 31.0;
+        float pressure = floor(word / 64.0) / 31.0;
+        float2 gate = float2(x + 0.5, GATE_Y);
+        color = plate(color, p, gate, CELL_SIZE, 0.65,
+                      enabled ? float3(0.09, 0.25, 0.24) : float3(0.085, 0.12, 0.17),
+                      enabled ? float3(0.19, 0.42, 0.39) : line, aa);
+        float2 markSize = enabled ? float2(2.65, 0.78) : float2(1.35, 0.26);
+        float2 mark = gate + (CELL_SIZE - markSize) * 0.5;
+        color = mix(color, enabled ? mint : float3(0.31, 0.38, 0.46),
+                    coverage(box(p, mark, markSize, 0.16), aa));
+        color = fader(color, p, float2(x + 0.5, VELOCITY_Y), velocity,
+                      float3(0.32, 0.66, 0.63), aa);
+        color = fader(color, p, float2(x + 0.5, PRESSURE_Y), pressure,
+                      float3(0.51, 0.45, 0.73), aa);
+        color = plate(color, p, float2(x + 0.5, PITCH_Y), CELL_SIZE, 0.62,
+                      float3(0.11, 0.14, 0.20), float3(0.21, 0.24, 0.32), aa);
+    }
+    return half4(color, 1.0);
+}

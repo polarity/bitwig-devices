@@ -1,0 +1,31 @@
+{
+  "id": "normalizer",
+  "surface": "device",
+  "status": "live-tested",
+  "identity": {
+    "name": "Normalizer",
+    "uuid": "352e23c1-a182-595f-b474-411560046d37",
+    "seed": "https://github.com/polarity/bitwig.devices/devices/normalizer/v1",
+    "type": "audio_to_audio",
+    "category": "Audio FX"
+  },
+  "current": {
+    "asOf": "2026-11-11",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.3",
+      "platforms": [
+        "windows-x86_64",
+        "macos-arm64"
+      ]
+    },
+    "builder": "build_hybrid.py",
+    "output": "build/windows-6.1.3/Normalizer.bwdevice",
+    "preflightProfile": "bitwig-6.1.3-hybrid",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.3",
+      "artifactSha256": "317254ab2836670765c9f4bb85b3040dea3990184b8cd15eca3959b9fb68c877"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+component AudioBufferProbe
+{
+   audio_inport f32<2>[4] input;
+   audio_outport f32<2>[4] output;
+
+   process
+   {
+      output = input;
+   }
+}

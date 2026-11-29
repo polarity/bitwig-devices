@@ -1,0 +1,62 @@
+// The value packer supplies the same integer MIDI key used for playback.
+// Glyphs and row geometry are supplied by the device builder.
+/* PREAMBLE */
+
+uniform float4 audioLow;
+uniform float4 audioMedium;
+
+float midiKey(float step)
+{
+    float lane = floor(step / 3.0);
+    float word = audioMedium.y;
+    if (lane < 0.5) word = audioLow.x;
+    else if (lane < 1.5) word = audioLow.y;
+    else if (lane < 2.5) word = audioLow.z;
+    else if (lane < 3.5) word = audioLow.w;
+    else if (lane < 4.5) word = audioMedium.x;
+    return mod(floor(word / exp2(7.0 * mod(step, 3.0))), 128.0);
+}
+
+// Glyph indices are C D E F G A B # - 0 ... 9.
+float letter(float chroma)
+{
+    if (chroma < 2.0) return 0.0;
+    if (chroma < 4.0) return 1.0;
+    if (chroma < 5.0) return 2.0;
+    if (chroma < 7.0) return 3.0;
+    if (chroma < 9.0) return 4.0;
+    if (chroma < 11.0) return 5.0;
+    return 6.0;
+}
+
+half4 main(float2 coord)
+{
+    float2 p = coord * NOTE_GRID / iResolution.xy;
+    float step = floor((p.x - NOTE_LEFT) / STEP_WIDTH);
+    if (step < 0.0 || step >= STEP_COUNT) return half4(0.0);
+
+    float key = midiKey(step);
+    float chroma = mod(key, 12.0);
+    // Bitwig labels MIDI 60 as C3.
+    float octave = floor(key / 12.0) - 2.0;
+    bool sharp = chroma == 1.0 || chroma == 3.0 || chroma == 6.0 || chroma == 8.0 || chroma == 10.0;
+    bool negative = octave < 0.0;
+    float count = 2.0 + (sharp ? 1.0 : 0.0) + (negative ? 1.0 : 0.0);
+    float2 dotSize = float2(0.30, 0.36);
+    float width = (5.0 * count - 1.0) * dotSize.x;
+    float center = NOTE_LEFT + (step + 0.5) * STEP_WIDTH;
+    float2 local = (p - float2(center - width * 0.5, (NOTE_GRID.y - 6.0 * dotSize.y) * 0.5)) / dotSize;
+    float character = floor(local.x / 5.0);
+    float column = floor(mod(local.x, 5.0));
+    float row = floor(local.y);
+    if (character < 0.0 || character >= count || column >= 4.0 || row < 0.0 || row >= 6.0)
+        return half4(0.0);
+
+    float glyph = 9.0 + abs(octave);
+    if (character == 0.0) glyph = letter(chroma);
+    else if (sharp && character == 1.0) glyph = 7.0;
+    else if (negative && character == count - 2.0) glyph = 8.0;
+    float bit = 23.0 - (row * 4.0 + column);
+    float alpha = mod(floor(glyphWord(glyph) * exp2(-bit)), 2.0);
+    return half4(float3(0.84, 0.84, 0.92) * alpha, alpha);
+}

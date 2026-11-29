@@ -1,0 +1,95 @@
+import "fft/stfft";
+import "window/window";
+
+// One analysis of the summed output for the entire panel.
+component filar_sonogram {
+    const u32 FFT_SIZE = 4096;
+    const i32 BANDS = 36;
+    const i32 HISTORY_ROWS = 8;
+    const f32 LOW_HZ = 20.0;
+    const f32 HIGH_HZ = 20480.0;
+
+    audio_inport f32<2> signal;
+    audio_outport f32<4> low;
+    audio_outport f32<4> high;
+
+    STFFT!<FFT_SIZE, FFT_SIZE / 2> analyzer;
+    i32[FFT_SIZE / 2] band_for_bin;
+    f32[6] packet;
+    i32 runtime_magic = 0;
+    i32 bin_limit = 0;
+    i32 samples_since_row = 0;
+    i32 window_tail = 0;
+    i32 blank_rows = 0;
+    f32 sequence = 0.0;
+
+    void reset() {
+        analyzer.initialize(WindowType.HANNING);
+        bin_limit = 1;
+        for (u32 bin = 1; bin < FFT_SIZE / 2; ++bin) {
+            f32 hz = bin.f32 * EC.samplerate / FFT_SIZE.f32;
+            if (hz >= HIGH_HZ) break;
+            f32 octave = log(fmax(hz, LOW_HZ) / LOW_HZ) / log(2.0);
+            band_for_bin[bin] = fmin(BANDS.f32 - 1.0, octave * (BANDS.f32 / 10.0)).i32;
+            bin_limit = bin.i32 + 1;
+        }
+        for (i32 tile = 0; tile < 6; ++tile) packet[tile] = 0.0;
+        samples_since_row = 0;
+        window_tail = 0;
+        blank_rows = 0;
+        sequence = 0.0;
+    }
+
+    void publish_spectrum() {
+        f32[FFT_SIZE]& spectrum = analyzer.pull_input_fft();
+        f32[BANDS] peaks;
+        for (i32 band = 0; band < BANDS; ++band) peaks[band] = 0.0;
+        for (i32 bin = 1; bin < bin_limit; ++bin) {
+            f32 real = spectrum[bin * 2];
+            f32 imaginary = spectrum[bin * 2 + 1];
+            i32 band = band_for_bin[bin];
+            peaks[band] = fmax(peaks[band], real * real + imaginary * imaginary);
+        }
+        for (i32 tile = 0; tile < 6; ++tile) {
+            i32 word = 0;
+            // Eight base-8 digits fit exactly in one f32 lane.
+            for (i32 lane = 7; lane >= 0; --lane) {
+                // Adjacent tiles share the two bands interpolated across their boundary.
+                i32 band = fmin(BANDS.f32 - 1.0, fmax(0.0, (tile * 6 + lane - 1).f32)).i32;
+                f32 peak = peaks[band];
+                // STFFT scales by 1/N and applies the square root of the Hann window.
+                f32 db = 10.0 * log(fmax(0.000000000001, peak * 9.8696044)) / log(10.0);
+                f32 intensity = fmax(0.0, fmin(1.0, (db + 76.0) / 64.0));
+                word = word * 8 + floor(intensity * 7.0 + 0.5).i32;
+            }
+            packet[tile] = word.f32;
+        }
+        sequence = 1.0 - sequence;
+        blank_rows = HISTORY_ROWS;
+        samples_since_row = 0;
+    }
+
+    process {
+        if (runtime_magic != 1179208781) {
+            runtime_magic = 1179208781;
+            reset();
+        }
+        // Both channels carry the same FILAR signal.
+        f32 sample = signal[0];
+        i32 row_period = (EC.samplerate / 24.0).i32;
+        if (samples_since_row < row_period) samples_since_row++;
+        if (fabs(sample) > 0.0001) window_tail = FFT_SIZE.i32;
+        if (window_tail > 0) {
+            window_tail--;
+            bool ready = analyzer.push_input_sample(sample);
+            if (ready && samples_since_row >= row_period) publish_spectrum();
+        } else if (blank_rows > 0 && samples_since_row >= row_period) {
+            for (i32 tile = 0; tile < 6; ++tile) packet[tile] = 0.0;
+            sequence = 1.0 - sequence;
+            blank_rows--;
+            samples_since_row = 0;
+        }
+        low = <packet[0], packet[1], packet[2], sequence>;
+        high = <packet[3], packet[4], packet[5], sequence>;
+    }
+}

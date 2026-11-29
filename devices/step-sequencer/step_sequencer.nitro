@@ -1,0 +1,385 @@
+// Original transport-synced Note FX sequencer for Bitwig 6.1.3.
+component step_sequencer
+{
+   value_inport bool gate_01 = true;
+   audio_inport f32 pressure_01 = 0.0;
+
+   value_inport bool gate_02 = false;
+   audio_inport f32 pressure_02 = 0.0;
+
+   value_inport bool gate_03 = false;
+   audio_inport f32 pressure_03 = 0.0;
+
+   value_inport bool gate_04 = false;
+   audio_inport f32 pressure_04 = 0.0;
+
+   value_inport bool gate_05 = true;
+   audio_inport f32 pressure_05 = 0.0;
+
+   value_inport bool gate_06 = false;
+   audio_inport f32 pressure_06 = 0.0;
+
+   value_inport bool gate_07 = false;
+   audio_inport f32 pressure_07 = 0.0;
+
+   value_inport bool gate_08 = false;
+   audio_inport f32 pressure_08 = 0.0;
+
+   value_inport bool gate_09 = true;
+   audio_inport f32 velocity_09 = 100.0;
+   audio_inport f32 pressure_09 = 0.0;
+
+   value_inport bool gate_10 = false;
+   audio_inport f32 velocity_10 = 100.0;
+   audio_inport f32 pressure_10 = 0.0;
+
+   value_inport bool gate_11 = false;
+   audio_inport f32 velocity_11 = 100.0;
+   audio_inport f32 pressure_11 = 0.0;
+
+   value_inport bool gate_12 = false;
+   audio_inport f32 velocity_12 = 100.0;
+   audio_inport f32 pressure_12 = 0.0;
+
+   value_inport bool gate_13 = true;
+   audio_inport f32 velocity_13 = 100.0;
+   audio_inport f32 pressure_13 = 0.0;
+
+   value_inport bool gate_14 = false;
+   audio_inport f32 velocity_14 = 100.0;
+   audio_inport f32 pressure_14 = 0.0;
+
+   value_inport bool gate_15 = false;
+   audio_inport f32 velocity_15 = 100.0;
+   audio_inport f32 pressure_15 = 0.0;
+
+   value_inport bool gate_16 = false;
+   audio_inport f32 velocity_16 = 100.0;
+   audio_inport f32 pressure_16 = 0.0;
+
+   value_inport i32 rate = 2;
+   value_inport i32 loop_start = 1;
+   value_inport i32 loop_length = 16;
+   audio_inport f32 gate_roll_mask = 0.0;
+   // Pitch and the first eight velocities arrive via the MIDI value packer.
+   audio_inport f32<4> packed_a;
+   audio_inport f32<4> packed_b;
+   value_inport bool transport_playing;
+   audio_inport f64 beat_time;
+   audio_inport f32 beats_per_frame;
+   event_inport NoteEvent note_thru { send note_out note_thru; }
+
+   audio_outport f32<4> ui_a;
+   audio_outport f32<4> ui_b;
+   event_outport NoteEvent note_out;
+
+   bool clock_running = false;
+   bool clock_reanchor = false;
+   f64 clock_host_beat = 0.0;
+   i32 clock_rate = -1;
+   i64 clock_tick = 0;
+   i32 current_step = 0;
+   i32 active_start = 0;
+   i32 active_end = 15;
+   i32 held_key = -1;
+   i32 pulse_frames = 0;
+   i32 pulse_length = 1;
+   i32 ui_frames = 0;
+   f32<4> display_a;
+   f32<4> display_b;
+
+   i32 rounded(f32 amount, i32 minimum, i32 maximum)
+   {
+      return cast(floor(fmin(fmax(amount, cast(minimum, f32)), cast(maximum, f32)) + 0.5), i32);
+   }
+
+   f32 unpack(f32 word, i32 divisor)
+   {
+      return cast((cast(word, i32) / divisor) % 128, f32);
+   }
+
+   f64 step_beats(i32 rate_index)
+   {
+      if (rate_index == 0) { return 1.0; }
+      if (rate_index == 1) { return 0.5; }
+      if (rate_index == 3) { return 0.125; }
+      if (rate_index == 4) { return 0.75; }
+      if (rate_index == 5) { return 0.375; }
+      if (rate_index == 6) { return 2.0 / 3.0; }
+      if (rate_index == 7) { return 1.0 / 3.0; }
+      if (rate_index == 8) { return 1.0 / 6.0; }
+      return 0.25;
+   }
+
+   bool step_gate(bool manual, i32 mask, i32 divisor)
+   {
+      return manual != ((mask / divisor) % 2 == 1);
+   }
+
+   // Each step uses 11 bits. The graphics quantize faders to 32 positions,
+   // while note events retain the full parameter resolution.
+   i32 display_step(bool gate, f32 velocity, f32 pressure)
+   {
+      i32 enabled = 0;
+      if (gate) { enabled = 1; }
+      return enabled + 2 * rounded((velocity - 1.0) * (31.0 / 126.0), 0, 31)
+                     + 64 * rounded(pressure * 31.0, 0, 31);
+   }
+
+   // Two steps and two bits of the common state fit exactly in one f32.
+   f32 pack_pair(i32 even, i32 odd, i32 state, i32 divisor)
+   {
+      return cast(even + 2048 * odd + 4194304 * ((state / divisor) % 4), f32);
+   }
+
+   bool transport_tick(bool playing, f64 host_beat, f64 increment, i32 rate_index, f64 step_length)
+   {
+      f64 delta = host_beat - clock_host_beat;
+      clock_reanchor = !clock_running || rate_index != clock_rate
+                       || delta < 0.0 || delta > 4.0 * increment;
+      clock_host_beat = host_beat;
+      clock_running = playing;
+      clock_rate = rate_index;
+      if (!playing) { return false; }
+
+      // The host's audio-rate beat position already corresponds to this frame.
+      // A held transport value cannot advance the pattern.
+      f64 rounding = 0.000000001;
+      i64 tick = cast(floor((host_beat + rounding) / step_length), i64);
+      bool due = tick > clock_tick;
+      if (clock_reanchor)
+      {
+         f64 boundary = cast(tick, f64) * step_length;
+         due = fabs(host_beat - boundary) <= increment + rounding;
+      }
+      if (clock_reanchor || due) { clock_tick = tick; }
+      return due;
+   }
+
+   i32 phase_slot(i64 tick, i32 length)
+   {
+      i32 slot = cast(tick % cast(length, i64), i32);
+      return (slot + length) % length;
+   }
+
+   process
+   {
+      i32 requested_start = rounded(cast(loop_start, f32), 1, 16) - 1;
+      i32 requested_end = requested_start + rounded(cast(loop_length, f32), 1, 16 - requested_start) - 1;
+      i32 mask = rounded(gate_roll_mask, 0, 65535);
+      f64 increment = cast(beats_per_frame, f64);
+      bool playing = transport_playing && increment > 0.0;
+      bool was_playing = clock_running;
+      f64 distance = step_beats(rate);
+      bool advance = transport_tick(playing, beat_time, increment, rate, distance);
+
+      if ((!playing || clock_reanchor || advance) && held_key >= 0)
+      {
+         send_emplace note_out release
+         {
+            release.type = release.NOTE_OFF;
+            release.channel = 0;
+            release.key = held_key;
+            release.v = 0.0;
+         }
+         held_key = -1;
+      }
+
+      if (!playing || clock_reanchor || advance)
+      {
+         active_start = requested_start;
+         active_end = requested_end;
+         current_step = active_start;
+         if (playing)
+         {
+            current_step = active_start + phase_slot(clock_tick, active_end - active_start + 1);
+         }
+         if (!advance) { pulse_frames = 0; }
+      }
+      if (advance)
+      {
+         pulse_length = cast(fmax(1.0, fmin(cast(EC.samplerate, f64) * 0.1, distance / increment)), i32);
+         pulse_frames = pulse_length;
+
+         bool gate = false;
+         f32 velocity = 100.0;
+         f32 pressure = 0.0;
+         f32 pitch = 60.0;
+         if (current_step == 0)
+         {
+            gate = step_gate(gate_01, mask, 1);
+            velocity = unpack(packed_b[1], 128);
+            pressure = pressure_01;
+            pitch = unpack(packed_a[0], 1);
+         }
+         else if (current_step == 1)
+         {
+            gate = step_gate(gate_02, mask, 2);
+            velocity = unpack(packed_b[1], 16384);
+            pressure = pressure_02;
+            pitch = unpack(packed_a[0], 128);
+         }
+         else if (current_step == 2)
+         {
+            gate = step_gate(gate_03, mask, 4);
+            velocity = unpack(packed_b[2], 1);
+            pressure = pressure_03;
+            pitch = unpack(packed_a[0], 16384);
+         }
+         else if (current_step == 3)
+         {
+            gate = step_gate(gate_04, mask, 8);
+            velocity = unpack(packed_b[2], 128);
+            pressure = pressure_04;
+            pitch = unpack(packed_a[1], 1);
+         }
+         else if (current_step == 4)
+         {
+            gate = step_gate(gate_05, mask, 16);
+            velocity = unpack(packed_b[2], 16384);
+            pressure = pressure_05;
+            pitch = unpack(packed_a[1], 128);
+         }
+         else if (current_step == 5)
+         {
+            gate = step_gate(gate_06, mask, 32);
+            velocity = unpack(packed_b[3], 1);
+            pressure = pressure_06;
+            pitch = unpack(packed_a[1], 16384);
+         }
+         else if (current_step == 6)
+         {
+            gate = step_gate(gate_07, mask, 64);
+            velocity = unpack(packed_b[3], 128);
+            pressure = pressure_07;
+            pitch = unpack(packed_a[2], 1);
+         }
+         else if (current_step == 7)
+         {
+            gate = step_gate(gate_08, mask, 128);
+            velocity = unpack(packed_b[3], 16384);
+            pressure = pressure_08;
+            pitch = unpack(packed_a[2], 128);
+         }
+         else if (current_step == 8)
+         {
+            gate = step_gate(gate_09, mask, 256);
+            velocity = velocity_09;
+            pressure = pressure_09;
+            pitch = unpack(packed_a[2], 16384);
+         }
+         else if (current_step == 9)
+         {
+            gate = step_gate(gate_10, mask, 512);
+            velocity = velocity_10;
+            pressure = pressure_10;
+            pitch = unpack(packed_a[3], 1);
+         }
+         else if (current_step == 10)
+         {
+            gate = step_gate(gate_11, mask, 1024);
+            velocity = velocity_11;
+            pressure = pressure_11;
+            pitch = unpack(packed_a[3], 128);
+         }
+         else if (current_step == 11)
+         {
+            gate = step_gate(gate_12, mask, 2048);
+            velocity = velocity_12;
+            pressure = pressure_12;
+            pitch = unpack(packed_a[3], 16384);
+         }
+         else if (current_step == 12)
+         {
+            gate = step_gate(gate_13, mask, 4096);
+            velocity = velocity_13;
+            pressure = pressure_13;
+            pitch = unpack(packed_b[0], 1);
+         }
+         else if (current_step == 13)
+         {
+            gate = step_gate(gate_14, mask, 8192);
+            velocity = velocity_14;
+            pressure = pressure_14;
+            pitch = unpack(packed_b[0], 128);
+         }
+         else if (current_step == 14)
+         {
+            gate = step_gate(gate_15, mask, 16384);
+            velocity = velocity_15;
+            pressure = pressure_15;
+            pitch = unpack(packed_b[0], 16384);
+         }
+         else if (current_step == 15)
+         {
+            gate = step_gate(gate_16, mask, 32768);
+            velocity = velocity_16;
+            pressure = pressure_16;
+            pitch = unpack(packed_b[1], 1);
+         }
+         if (gate)
+         {
+            held_key = rounded(pitch, 0, 127);
+            send_emplace note_out note
+            {
+               note.type = note.NOTE_ON;
+               note.channel = 0;
+               note.key = held_key;
+               note.v = cast(rounded(velocity, 1, 127), f32) / 127.0;
+            }
+            send_emplace note_out expression
+            {
+               expression.type = expression.PARAMETER_PRESSURE;
+               expression.channel = 0;
+               expression.key = held_key;
+               expression.v = fmin(fmax(pressure, 0.0), 1.0);
+            }
+         }
+      }
+
+      // Sample the visible controls at 120 Hz, and at playback transitions.
+      if (ui_frames <= 0 || advance || was_playing != playing || (playing && clock_reanchor))
+      {
+         i32 state = active_start + 16 * active_end + 256 * current_step;
+         if (playing)
+         {
+            i32 pulse = (7 * pulse_frames) / pulse_length;
+            state = state + 4096 + 8192 * pulse;
+         }
+         display_a[0] = pack_pair(
+            display_step(step_gate(gate_01, mask, 1), unpack(packed_b[1], 128), pressure_01),
+            display_step(step_gate(gate_02, mask, 2), unpack(packed_b[1], 16384), pressure_02), state, 1);
+         display_a[1] = pack_pair(
+            display_step(step_gate(gate_03, mask, 4), unpack(packed_b[2], 1), pressure_03),
+            display_step(step_gate(gate_04, mask, 8), unpack(packed_b[2], 128), pressure_04), state, 4);
+         display_a[2] = pack_pair(
+            display_step(step_gate(gate_05, mask, 16), unpack(packed_b[2], 16384), pressure_05),
+            display_step(step_gate(gate_06, mask, 32), unpack(packed_b[3], 1), pressure_06), state, 16);
+         display_a[3] = pack_pair(
+            display_step(step_gate(gate_07, mask, 64), unpack(packed_b[3], 128), pressure_07),
+            display_step(step_gate(gate_08, mask, 128), unpack(packed_b[3], 16384), pressure_08), state, 64);
+         display_b[0] = pack_pair(
+            display_step(step_gate(gate_09, mask, 256), velocity_09, pressure_09),
+            display_step(step_gate(gate_10, mask, 512), velocity_10, pressure_10), state, 256);
+         display_b[1] = pack_pair(
+            display_step(step_gate(gate_11, mask, 1024), velocity_11, pressure_11),
+            display_step(step_gate(gate_12, mask, 2048), velocity_12, pressure_12), state, 1024);
+         display_b[2] = pack_pair(
+            display_step(step_gate(gate_13, mask, 4096), velocity_13, pressure_13),
+            display_step(step_gate(gate_14, mask, 8192), velocity_14, pressure_14), state, 4096);
+         display_b[3] = pack_pair(
+            display_step(step_gate(gate_15, mask, 16384), velocity_15, pressure_15),
+            display_step(step_gate(gate_16, mask, 32768), velocity_16, pressure_16), state, 16384);
+         ui_frames = EC.samplerate / 120;
+      }
+      ui_a = display_a;
+      ui_b = display_b;
+      ui_frames--;
+      if (pulse_frames > 0) { pulse_frames--; }
+   }
+
+   should_process
+   {
+      return true;
+   }
+}

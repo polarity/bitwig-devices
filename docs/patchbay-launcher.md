@@ -144,9 +144,9 @@ empty description. A successful build or offline DSP gate does not validate
 this public catalog metadata.
 
 Before publication, check every artifact in every `Bitwig-*` build against
-the root README table and its derived preview path. For Polarity's collection,
-the private `bitwig.devices` checkout owns `scripts/distribution_catalog.py`
-and its local pre-push guard; see that checkout's export workflow. Install the
+the root README table and its derived preview path. Polarity's public
+`bitwig-devices` checkout supplies `scripts/distribution_catalog.py` and
+its local pre-push guard. Install the
 guard separately on each publishing checkout. It checks the pushed commit,
 so an uncommitted README correction cannot hide missing published metadata.
 It is a local guard, not GitHub branch protection.

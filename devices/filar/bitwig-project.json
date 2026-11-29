@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.filar",
+  "name": "FILAR",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.3", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "14ce0b7a-1b8c-5466-8460-3f4ab877c65e",
+    "creator": "Polarity",
+    "category": "Synth"
+  },
+  "presentation": {
+    "type": "instrument",
+    "description": "An additive synthesizer with 32 editable sine partials, per-partial attack and decay, and 32 generated upper partials.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "nitro": ["filar.nitro", "pack4.nitro", "pack8.nitro", "display.nitro", "dice_counter.nitro", "dice.nitro", "sonogram.nitro", "sonogram_split.nitro", "sonogram_history.nitro"],
+    "sksl": ["panel.sksl", "sonogram.sksl"]
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "-m", "devices.filar.build", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.3/FILAR.bwdevice",
+    "libraryPath": "Extension Manager/14ce0b7a-1b8c-5466-8460-3f4ab877c65e.bwdevice"
+  },
+  "preflight": {
+    "profile": "bitwig-6.1.3-native-voice-instrument",
+    "requiredDeviceType": 2,
+    "requiredProxyInputCount": 2,
+    "requiredAudioOutputCount": 1,
+    "requiredVoiceLevels": 32,
+    "nitroComponents": [
+      {"source": "filar.nitro", "componentName": "filar", "instances": 1, "expectedInputs": 30, "expectedOutputs": 2, "expectedAudioOutputs": 2, "maxDrawingVectors": 0, "isMainAudio": true},
+      {"source": "pack4.nitro", "componentName": "filar_pack4", "instances": 16, "expectedInputs": 4, "expectedOutputs": 1, "expectedAudioOutputs": 1, "maxDrawingVectors": 1},
+      {"source": "pack8.nitro", "componentName": "filar_pack8", "instances": 4, "expectedInputs": 8, "expectedOutputs": 1, "expectedAudioOutputs": 1, "maxDrawingVectors": 1},
+      {"source": "display.nitro", "componentName": "filar_display", "instances": 1, "expectedInputs": 4, "expectedOutputs": 1, "expectedAudioOutputs": 1, "maxDrawingVectors": 1},
+      {"source": "dice_counter.nitro", "componentName": "filar_dice_counter", "instances": 1, "expectedInputs": 1, "expectedOutputs": 1, "expectedAudioOutputs": 0, "maxDrawingVectors": 0},
+      {"source": "dice.nitro", "componentName": "filar_dice", "instances": 1, "expectedInputs": 2, "expectedOutputs": 93, "expectedAudioOutputs": 0, "maxDrawingVectors": 0},
+      {"source": "sonogram.nitro", "componentName": "filar_sonogram", "instances": 1, "expectedInputs": 1, "expectedOutputs": 2, "expectedAudioOutputs": 2, "maxDrawingVectors": 2,
+       "recallSafety": {"canary": "runtime_magic", "arrays": [
+         {"name": "packet", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["reset();"]},
+         {"name": "band_for_bin", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["reset();"]}
+       ]}},
+      {"source": "sonogram_split.nitro", "componentName": "filar_sonogram_split", "instances": 2, "expectedInputs": 1, "expectedOutputs": 3, "expectedAudioOutputs": 3, "maxDrawingVectors": 0},
+      {"source": "sonogram_history.nitro", "componentName": "filar_sonogram_history", "instances": 6, "expectedInputs": 1, "expectedOutputs": 2, "expectedAudioOutputs": 2, "maxDrawingVectors": 2,
+       "recallSafety": {"canary": "runtime_magic", "arrays": [
+         {"name": "column", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (runtime_magic != 1179208782)"]}
+       ]}}
+    ],
+    "expectedSkSLShaders": 7,
+    "requireSkiaCompiler": true,
+    "recallSafety": {
+      "canary": "runtime_magic",
+      "arrays": [
+        {"name": "phase", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (runtime_magic != 1179208769)"]},
+        {"name": "gain_target", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (runtime_magic != 1179208769)"]},
+        {"name": "ad_position", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (runtime_magic != 1179208769)"]},
+        {"name": "rolloff_gain", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (runtime_magic != 1179208769)"]},
+        {"name": "increment_target", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (runtime_magic != 1179208769)"]}
+      ]
+    }
+  }
+}

@@ -1,0 +1,56 @@
+uniform float4 audioLow;
+uniform float4 audioMedium;
+
+float column(int index) {
+    if (index == 0) return audioLow.x;
+    if (index == 1) return audioLow.y;
+    if (index == 2) return audioLow.z;
+    if (index == 3) return audioLow.w;
+    if (index == 4) return audioMedium.x;
+    if (index == 5) return audioMedium.y;
+    if (index == 6) return audioMedium.z;
+    return audioMedium.w;
+}
+
+float digit_scale(float age) {
+    // Exact powers of two preserve every digit at the 24-bit boundary.
+    if (age == 0.) return 1.;
+    if (age == 1.) return 1. / 8.;
+    if (age == 2.) return 1. / 64.;
+    if (age == 3.) return 1. / 512.;
+    if (age == 4.) return 1. / 4096.;
+    if (age == 5.) return 1. / 32768.;
+    if (age == 6.) return 1. / 262144.;
+    return 1. / 2097152.;
+}
+
+float intensity(float encoded, float age) {
+    float word = floor(encoded * digit_scale(age));
+    return (word - 8. * floor(word * .125)) / 7.;
+}
+
+float3 heat(float level) {
+    float3 color = mix(float3(.037, .046, .057), float3(.18, .09, .34), smoothstep(0., .27, level));
+    color = mix(color, float3(.22, .31, .63), smoothstep(.22, .48, level));
+    color = mix(color, float3(.12, .65, .55), smoothstep(.44, .65, level));
+    color = mix(color, float3(.90, .77, .24), smoothstep(.60, .83, level));
+    return mix(color, float3(.98, .24, .20), smoothstep(.80, 1., level));
+}
+
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy;
+    float band = clamp(p.x * 6. + .5, .5, 6.5);
+    float age = clamp((1. - p.y) * 8. - .5, 0., 7.);
+    int first_band = int(floor(band));
+    float first_age = floor(age);
+    float second_age = min(first_age + 1., 7.);
+    float left = column(first_band);
+    float right = column(first_band + 1);
+    float older = mix(intensity(left, second_age), intensity(right, second_age), fract(band));
+    float newer = mix(intensity(left, first_age), intensity(right, first_age), fract(band));
+    float3 color = heat(mix(newer, older, fract(age)));
+    // Keep the native orange and turquoise partial bars legible above the heat map.
+    color *= .86;
+    float baseline = 1. - smoothstep(0., 1., (1. - p.y) * iResolution.y);
+    return half4(half3(mix(color, float3(.135, .158, .177), .65 * baseline)), 1.);
+}

@@ -1,0 +1,28 @@
+{
+  "id": "vectorscope",
+  "surface": "grid-module",
+  "status": "offline-candidate",
+  "identity": {
+    "name": "Vectorscope",
+    "uuid": "6e988a57-2a23-4283-b1a8-39768b391545",
+    "category": "Display"
+  },
+  "current": {
+    "asOf": "2026-11-16",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.7",
+      "platforms": [
+        "windows-x86_64"
+      ]
+    },
+    "builder": "build.py",
+    "output": "build/windows-6.1.7/Vectorscope.bwmodule",
+    "preflightProfile": "source-document",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.7",
+      "artifactSha256": "7f1fed64203dc3e173cc2d1299d5c03f457bd7787792fb217b3e3e3eeb4f001b"
+    }
+  }
+}

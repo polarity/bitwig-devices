@@ -1,0 +1,212 @@
+component fx4_crossover
+{
+    audio_inport f32<2> input_lr;
+    audio_inport f32 low_hz = 120.0;
+    audio_inport f32 mid_hz = 1000.0;
+    audio_inport f32 high_hz = 5000.0;
+    value_inport bool linear_phase = false;
+
+    audio_outport f32<2> low;
+    audio_outport f32<2> low_mid;
+    audio_outport f32<2> high_mid;
+    audio_outport f32<2> high;
+    value_outport i32 processing_latency = 0;
+
+    const f32 damping = 1.414213562373095;
+    const f32 smoothing = 1.0 - exp(-100.0 / EC.samplerate);
+    const i32 FIR_DELAY = 2048;
+    const i32 MID_RADIUS = 512;
+    const i32 HIGH_RADIUS = 128;
+    const i32 MID_OFFSET = FIR_DELAY + 1;
+    const i32 HIGH_OFFSET = MID_OFFSET + MID_RADIUS + 1;
+    const i32 RING_MASK = 8191;
+    f32 smooth_low = 0.0;
+    f32 smooth_mid = 0.0;
+    f32 smooth_high = 0.0;
+
+    f32<2> mid_s1 = 0.0;
+    f32<2> mid_s2 = 0.0;
+    f32<2> mid_s3 = 0.0;
+    f32<2> mid_s4 = 0.0;
+    f32<2> low_s1 = 0.0;
+    f32<2> low_s2 = 0.0;
+    f32<2> low_s3 = 0.0;
+    f32<2> low_s4 = 0.0;
+    f32<2> high_s1 = 0.0;
+    f32<2> high_s2 = 0.0;
+    f32<2> high_s3 = 0.0;
+    f32<2> high_s4 = 0.0;
+    f32<2> low_phase_s1 = 0.0;
+    f32<2> low_phase_s2 = 0.0;
+    f32<2> high_phase_s1 = 0.0;
+    f32<2> high_phase_s2 = 0.0;
+
+    i32 write_index = 0;
+    i32 coefficient_countdown = 0;
+    bool previous_linear_phase = false;
+    f32 last_low = 0.0;
+    f32 last_mid = 0.0;
+    f32 last_high = 0.0;
+    f32<2>[RING_MASK + 1] history;
+    f32[HIGH_OFFSET + HIGH_RADIUS + 1] coefficients;
+
+    init
+    {
+        for (i32 i = 0; i <= RING_MASK; ++i) history[i] = 0.0;
+    }
+
+    f32 smoothFrequency(f32 previous, f32 target)
+    {
+        if (previous == 0.0) return target;
+        return previous + smoothing * (target - previous);
+    }
+
+    f32 prewarp(f32 frequency)
+    {
+        f32 angle = 3.141592653589793 * fmin(frequency / EC.samplerate, 0.45);
+        return sin(angle) / cos(angle);
+    }
+
+    // Bitwig 6.1.3 lowers arithmetic on vector reference parameters as pointers.
+    f32<2> bandpass(f32<2> x, f32 g, f32 h, f32<2> s1, f32<2> s2)
+    {
+        return h * (s1 + g * (x - s2));
+    }
+
+    f32 normalization(f32 g)
+    {
+        return 1.0 / (1.0 + g * (g + damping));
+    }
+
+    void designLowpass(f32 cutoff, i32 radius, i32 offset)
+    {
+        const f32 pi = 3.141592653589793;
+        f32 normalized = fmin(cutoff / EC.samplerate, 0.45);
+        f32 total = 2.0 * normalized;
+        coefficients[offset] = total;
+        for (i32 k = 1; k <= radius; ++k)
+        {
+            f32 window = 0.5 + 0.5 * cos(pi * k.f32 / radius.f32);
+            f32 tap = window * sin(2.0 * pi * normalized * k.f32) / (pi * k.f32);
+            coefficients[offset + k] = tap;
+            total += 2.0 * tap;
+        }
+        for (i32 k = 0; k <= radius; ++k) coefficients[offset + k] /= total;
+    }
+
+    f32<2> applyLowpass(i32 center, i32 radius, i32 offset)
+    {
+        f32<2> result = history[center] * coefficients[offset];
+        for (i32 k = 1; k <= radius; ++k)
+        {
+            f32<2> pair = history[(center - k) & RING_MASK] + history[(center + k) & RING_MASK];
+            result += pair * coefficients[offset + k];
+        }
+        return result;
+    }
+
+    process
+    {
+        smooth_low = smoothFrequency(smooth_low, fmax(30.0, fmin(299.0, low_hz)));
+        smooth_mid = smoothFrequency(smooth_mid, fmax(300.0, fmin(2999.0, mid_hz)));
+        smooth_high = smoothFrequency(smooth_high, fmax(3000.0, fmin(16000.0, high_hz)));
+        history[write_index] = input_lr;
+        i32 center = (write_index - FIR_DELAY) & RING_MASK;
+        write_index = (write_index + 1) & RING_MASK;
+
+        f32 g_low = prewarp(smooth_low);
+        f32 g_mid = prewarp(smooth_mid);
+        f32 g_high = prewarp(smooth_high);
+        f32 h_low = normalization(g_low);
+        f32 h_mid = normalization(g_mid);
+        f32 h_high = normalization(g_high);
+
+        // The all-pass minus the cascaded low-pass is the LR4 high-pass.
+        f32<2> mid_first_bp = bandpass(input_lr, g_mid, h_mid, mid_s1, mid_s2);
+        f32<2> mid_first_lp = mid_s2 + g_mid * mid_first_bp;
+        mid_s1 = 2.0 * mid_first_bp - mid_s1;
+        mid_s2 = 2.0 * mid_first_lp - mid_s2;
+        f32<2> mid_second_bp = bandpass(mid_first_lp, g_mid, h_mid, mid_s3, mid_s4);
+        f32<2> lower = mid_s4 + g_mid * mid_second_bp;
+        mid_s3 = 2.0 * mid_second_bp - mid_s3;
+        mid_s4 = 2.0 * lower - mid_s4;
+        f32<2> upper = input_lr - (2.0 * damping) * mid_first_bp - lower;
+
+        // Apply the other branch's phase before each secondary split.
+        f32<2> lower_phase_bp = bandpass(lower, g_high, h_high, low_phase_s1, low_phase_s2);
+        f32<2> lower_phase_lp = low_phase_s2 + g_high * lower_phase_bp;
+        low_phase_s1 = 2.0 * lower_phase_bp - low_phase_s1;
+        low_phase_s2 = 2.0 * lower_phase_lp - low_phase_s2;
+        lower -= (2.0 * damping) * lower_phase_bp;
+
+        f32<2> upper_phase_bp = bandpass(upper, g_low, h_low, high_phase_s1, high_phase_s2);
+        f32<2> upper_phase_lp = high_phase_s2 + g_low * upper_phase_bp;
+        high_phase_s1 = 2.0 * upper_phase_bp - high_phase_s1;
+        high_phase_s2 = 2.0 * upper_phase_lp - high_phase_s2;
+        upper -= (2.0 * damping) * upper_phase_bp;
+
+        f32<2> low_first_bp = bandpass(lower, g_low, h_low, low_s1, low_s2);
+        f32<2> low_first_lp = low_s2 + g_low * low_first_bp;
+        low_s1 = 2.0 * low_first_bp - low_s1;
+        low_s2 = 2.0 * low_first_lp - low_s2;
+        f32<2> low_second_bp = bandpass(low_first_lp, g_low, h_low, low_s3, low_s4);
+        f32<2> low_band = low_s4 + g_low * low_second_bp;
+        low_s3 = 2.0 * low_second_bp - low_s3;
+        low_s4 = 2.0 * low_band - low_s4;
+
+        f32<2> high_first_bp = bandpass(upper, g_high, h_high, high_s1, high_s2);
+        f32<2> high_first_lp = high_s2 + g_high * high_first_bp;
+        high_s1 = 2.0 * high_first_bp - high_s1;
+        high_s2 = 2.0 * high_first_lp - high_s2;
+        f32<2> high_second_bp = bandpass(high_first_lp, g_high, h_high, high_s3, high_s4);
+        f32<2> high_mid_band = high_s4 + g_high * high_second_bp;
+        high_s3 = 2.0 * high_second_bp - high_s3;
+        high_s4 = 2.0 * high_mid_band - high_s4;
+
+        low = low_band;
+        low_mid = lower - (2.0 * damping) * low_first_bp - low_band;
+        high_mid = high_mid_band;
+        high = upper - (2.0 * damping) * high_first_bp - high_mid_band;
+
+        if (linear_phase != previous_linear_phase)
+        {
+            send processing_latency (linear_phase ? FIR_DELAY : 0);
+            previous_linear_phase = linear_phase;
+        }
+        if (linear_phase)
+        {
+            if (coefficient_countdown == 0)
+            {
+                if (fabs(smooth_low - last_low) >= 0.01)
+                {
+                    designLowpass(smooth_low, FIR_DELAY, 0);
+                    last_low = smooth_low;
+                }
+                if (fabs(smooth_mid - last_mid) >= 0.01)
+                {
+                    designLowpass(smooth_mid, MID_RADIUS, MID_OFFSET);
+                    last_mid = smooth_mid;
+                }
+                if (fabs(smooth_high - last_high) >= 0.01)
+                {
+                    designLowpass(smooth_high, HIGH_RADIUS, HIGH_OFFSET);
+                    last_high = smooth_high;
+                }
+                coefficient_countdown = 128;
+            }
+            --coefficient_countdown;
+            f32<2> below_low = applyLowpass(center, FIR_DELAY, 0);
+            f32<2> below_mid = applyLowpass(center, MID_RADIUS, MID_OFFSET);
+            f32<2> below_high = applyLowpass(center, HIGH_RADIUS, HIGH_OFFSET);
+            // Complementary differences preserve the delayed stereo sum.
+            low = below_low;
+            low_mid = below_mid - below_low;
+            high_mid = below_high - below_mid;
+            high = history[center] - below_high;
+        }
+        else
+        {
+            coefficient_countdown = 0;
+        }
+    }
+}

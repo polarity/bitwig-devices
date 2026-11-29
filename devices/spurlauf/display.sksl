@@ -1,0 +1,91 @@
+uniform float4 audioLow;     // Four transport / loop packets
+uniform float4 audioMedium;  // Measured envelope and tile coordinate
+uniform float4 audioHigh;    // Signed samples and selected head
+
+float word(float4 v, int i) {
+    return i == 0 ? v.x : (i == 1 ? v.y : (i == 2 ? v.z : v.w));
+}
+float digit(float4 data, int i) {
+    return mod(floor(word(data, i / 6) / exp2(4.0 * float(i - 6 * (i / 6)))), 16.0);
+}
+float sampleCurve(float4 data, float at) {
+    int i = int(floor(at));
+    return mix(digit(data, i), digit(data, i + 1), fract(at));
+}
+
+half4 main(float2 coord) {
+    float2 uv = clamp(coord / iResolution.xy, 0.0, .99999);
+    float x = (tileOffset + uv.x) / 16.0;
+    float plotWidth = detail ? 16.0 * iResolution.x : compactPlotWidth;
+    float waveX = x * plotWidth;
+    // In Main the upper waveform is 27 px, then the lanes are 20 px
+    // with a 5 px lead-in and 4 px gaps. Expanded shares the remaining
+    // height equally after the 12 px lead-in and 8 px gaps.
+    float height = detail ? max(iResolution.y, 60.0) : 124.0;
+    float yCoord = uv.y * height;
+    float first = detail ? (height - 36.0) * .2 : 27.0;
+    float leadIn = detail ? 12.0 : 5.0;
+    float gap = detail ? 8.0 : 4.0;
+    float laneHeight = detail ? first : 20.0;
+    int index = -1;
+    float bandY = yCoord;
+    if (yCoord >= first) {
+        float below = yCoord - first - leadIn;
+        if (below < 0.0) return half4(0);
+        float lane = floor(below / (laneHeight + gap));
+        index = int(lane);
+        bandY = below - lane * (laneHeight + gap);
+        if (index > 3 || bandY >= laneHeight) return half4(0);
+    }
+    float bandHeight = index < 0 ? first : laneHeight;
+    float y = bandY / bandHeight;
+    float verticalPixel = height / (bandHeight * iResolution.y);
+    float edgeWidth = min(waveX, plotWidth - waveX);
+    float edgeHeight = min(bandY, bandHeight - bandY);
+    bool squareLeft = index >= 0 && x < .5;
+    float2 corner = float2(squareLeft ? 4.0 : edgeWidth, edgeHeight) - 4.0;
+    float cornerDistance = length(min(corner, 0.0)) - 4.0;
+    float opacity = 1.0 - smoothstep(-.55, .55, cornerDistance);
+    float3 base = float3(.063,.071,.114);
+    float3 ink = index < 0 ? float3(.604,.667,.827) :
+        (index == 0 ? float3(.529,.725,1.0) : (index == 1 ? float3(.957,.714,.478) :
+        (index == 2 ? float3(.753,.659,1.0) : float3(.945,.592,.702))));
+    bool selected = index >= 0 && audioHigh.w == float(index + 1);
+    float3 rgb = selected ? mix(base, ink, .22) : base;
+
+    if (detail && edgeWidth > 0.0 && x < .998 &&
+        fract(x * 16.0 + .0001) < 1.0 / max(iResolution.x, 2.0))
+        rgb = mix(rgb, float3(.25,.27,.4), .5);
+    if (index < 0 || detail) {
+        float at = uv.x * 16.0;
+        float peak = sampleCurve(audioMedium, at) / 15.0;
+        peak *= peak;
+        float signal = clamp((sampleCurve(audioHigh, at) - 7.0) / 7.0, -peak, peak);
+        float envelope = 1.0 - smoothstep(peak*.42, peak*.42+verticalPixel, abs(y-.5));
+        int column = int(at);
+        float slope = .42 * abs(digit(audioHigh,column+1)-digit(audioHigh,column)) / 7.0;
+        float lineWidth = length(float2(verticalPixel, slope*16.0/iResolution.x));
+        float trace = 1.0 - smoothstep(lineWidth*.35, lineWidth*1.05, abs(y-(.5-.42*signal)));
+        rgb = mix(rgb, ink, .68*max(envelope,trace));
+    }
+    if (index < 0 && audioLow.x < 0 && y > .90 && x <= -audioLow.x-1.0)
+        rgb = float3(.957,.714,.478);
+
+    if (index >= 0 && audioLow.x >= 0) {
+        float data = word(audioLow,index);
+        float a = 4.0 + (plotWidth - 8.0) * mod(data,256.0)/255.0;
+        float b = 4.0 + (plotWidth - 8.0) * mod(floor(data/256.0),256.0)/255.0;
+        float pos = 4.0 + (plotWidth - 8.0) * floor(data/65536.0)/255.0;
+        if (data > 0.0 && edgeHeight >= 4.0) {
+            if (waveX >= a && waveX <= b) rgb = mix(rgb, ink, .36);
+            if (min(abs(waveX-a),abs(waveX-b)) < 1.05) rgb = ink;
+            if (abs(waveX-pos) < 1.05) rgb = float3(.94,.95,.99);
+            float grip = abs(waveX-(a+b)*.5) + abs(bandY-bandHeight*.5);
+            if (grip < 4.0) rgb = float3(.14,.17,.26);
+            if (grip < 2.5) rgb = float3(.91,.94,.99);
+        }
+    }
+    if (index >= 0 && (edgeHeight < 1.0 || cornerDistance > -1.0 || waveX > plotWidth - 1.0))
+        rgb = selected ? ink : float3(.20,.22,.34);
+    return half4(rgb * opacity, opacity);
+}

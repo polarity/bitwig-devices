@@ -1,0 +1,191 @@
+// Lane-local event writes. The graph feeds only gates and loop bounds into
+// this component, so writes to settable parameters never create a feedback path.
+component step_dice
+{
+   i32 seed = 12345;
+
+   value_inport i32 loop_start = 1;
+   value_inport i32 loop_length = 16;
+   value_inport bool gate_01;
+   value_inport bool gate_02;
+   value_inport bool gate_03;
+   value_inport bool gate_04;
+   value_inport bool gate_05;
+   value_inport bool gate_06;
+   value_inport bool gate_07;
+   value_inport bool gate_08;
+   value_inport bool gate_09;
+   value_inport bool gate_10;
+   value_inport bool gate_11;
+   value_inport bool gate_12;
+   value_inport bool gate_13;
+   value_inport bool gate_14;
+   value_inport bool gate_15;
+   value_inport bool gate_16;
+
+   event_outport f32 gate_roll_mask;
+   event_outport f32 velocity_01;
+   event_outport f32 velocity_02;
+   event_outport f32 velocity_03;
+   event_outport f32 velocity_04;
+   event_outport f32 velocity_05;
+   event_outport f32 velocity_06;
+   event_outport f32 velocity_07;
+   event_outport f32 velocity_08;
+   event_outport f32 velocity_09;
+   event_outport f32 velocity_10;
+   event_outport f32 velocity_11;
+   event_outport f32 velocity_12;
+   event_outport f32 velocity_13;
+   event_outport f32 velocity_14;
+   event_outport f32 velocity_15;
+   event_outport f32 velocity_16;
+
+   event_outport f32 pressure_01;
+   event_outport f32 pressure_02;
+   event_outport f32 pressure_03;
+   event_outport f32 pressure_04;
+   event_outport f32 pressure_05;
+   event_outport f32 pressure_06;
+   event_outport f32 pressure_07;
+   event_outport f32 pressure_08;
+   event_outport f32 pressure_09;
+   event_outport f32 pressure_10;
+   event_outport f32 pressure_11;
+   event_outport f32 pressure_12;
+   event_outport f32 pressure_13;
+   event_outport f32 pressure_14;
+   event_outport f32 pressure_15;
+   event_outport f32 pressure_16;
+
+   event_outport f32 pitch_01;
+   event_outport f32 pitch_02;
+   event_outport f32 pitch_03;
+   event_outport f32 pitch_04;
+   event_outport f32 pitch_05;
+   event_outport f32 pitch_06;
+   event_outport f32 pitch_07;
+   event_outport f32 pitch_08;
+   event_outport f32 pitch_09;
+   event_outport f32 pitch_10;
+   event_outport f32 pitch_11;
+   event_outport f32 pitch_12;
+   event_outport f32 pitch_13;
+   event_outport f32 pitch_14;
+   event_outport f32 pitch_15;
+   event_outport f32 pitch_16;
+
+   i32 draw(i32 count)
+   {
+      seed = (seed * 137 + 18731) % 65521;
+      return (seed * count) / 65521;
+   }
+
+   event_inport void roll_gate
+   {
+      i32 first = loop_start - 1;
+      if (first < 0) { first = 0; }
+      if (first > 15) { first = 15; }
+      i32 limit = first + loop_length;
+      if (limit <= first) { limit = first + 1; }
+      if (limit > 16) { limit = 16; }
+
+      // Ensure the selected loop contains an enabled gate after the roll.
+      i32 pattern = 0;
+      bool has_gate = false;
+      i32 bit = 1;
+      for (i32 index = 0; index < 16; ++index)
+      {
+         if (draw(2) == 1)
+         {
+            pattern = pattern + bit;
+            if (index >= first && index < limit) { has_gate = true; }
+         }
+         bit = bit * 2;
+      }
+      if (!has_gate) { pattern = pattern + (1 << (first + draw(limit - first))); }
+
+      // Native booleans have no event-write input. Persist a XOR mask over
+      // their manual state so clicks still flip the corresponding result.
+      i32 base = 0;
+      if (gate_01) { base = base + 1; }
+      if (gate_02) { base = base + 2; }
+      if (gate_03) { base = base + 4; }
+      if (gate_04) { base = base + 8; }
+      if (gate_05) { base = base + 16; }
+      if (gate_06) { base = base + 32; }
+      if (gate_07) { base = base + 64; }
+      if (gate_08) { base = base + 128; }
+      if (gate_09) { base = base + 256; }
+      if (gate_10) { base = base + 512; }
+      if (gate_11) { base = base + 1024; }
+      if (gate_12) { base = base + 2048; }
+      if (gate_13) { base = base + 4096; }
+      if (gate_14) { base = base + 8192; }
+      if (gate_15) { base = base + 16384; }
+      if (gate_16) { base = base + 32768; }
+      send gate_roll_mask cast(pattern ^ base, f32);
+   }
+
+   event_inport void roll_velocity
+   {
+      send velocity_01 cast(64 + draw(57), f32);
+      send velocity_02 cast(64 + draw(57), f32);
+      send velocity_03 cast(64 + draw(57), f32);
+      send velocity_04 cast(64 + draw(57), f32);
+      send velocity_05 cast(64 + draw(57), f32);
+      send velocity_06 cast(64 + draw(57), f32);
+      send velocity_07 cast(64 + draw(57), f32);
+      send velocity_08 cast(64 + draw(57), f32);
+      send velocity_09 cast(64 + draw(57), f32);
+      send velocity_10 cast(64 + draw(57), f32);
+      send velocity_11 cast(64 + draw(57), f32);
+      send velocity_12 cast(64 + draw(57), f32);
+      send velocity_13 cast(64 + draw(57), f32);
+      send velocity_14 cast(64 + draw(57), f32);
+      send velocity_15 cast(64 + draw(57), f32);
+      send velocity_16 cast(64 + draw(57), f32);
+   }
+
+   event_inport void roll_pressure
+   {
+      send pressure_01 cast(draw(128), f32) / 127.0;
+      send pressure_02 cast(draw(128), f32) / 127.0;
+      send pressure_03 cast(draw(128), f32) / 127.0;
+      send pressure_04 cast(draw(128), f32) / 127.0;
+      send pressure_05 cast(draw(128), f32) / 127.0;
+      send pressure_06 cast(draw(128), f32) / 127.0;
+      send pressure_07 cast(draw(128), f32) / 127.0;
+      send pressure_08 cast(draw(128), f32) / 127.0;
+      send pressure_09 cast(draw(128), f32) / 127.0;
+      send pressure_10 cast(draw(128), f32) / 127.0;
+      send pressure_11 cast(draw(128), f32) / 127.0;
+      send pressure_12 cast(draw(128), f32) / 127.0;
+      send pressure_13 cast(draw(128), f32) / 127.0;
+      send pressure_14 cast(draw(128), f32) / 127.0;
+      send pressure_15 cast(draw(128), f32) / 127.0;
+      send pressure_16 cast(draw(128), f32) / 127.0;
+   }
+
+   event_inport void roll_note
+   {
+      send pitch_01 cast(60 + draw(13), f32);
+      send pitch_02 cast(60 + draw(13), f32);
+      send pitch_03 cast(60 + draw(13), f32);
+      send pitch_04 cast(60 + draw(13), f32);
+      send pitch_05 cast(60 + draw(13), f32);
+      send pitch_06 cast(60 + draw(13), f32);
+      send pitch_07 cast(60 + draw(13), f32);
+      send pitch_08 cast(60 + draw(13), f32);
+      send pitch_09 cast(60 + draw(13), f32);
+      send pitch_10 cast(60 + draw(13), f32);
+      send pitch_11 cast(60 + draw(13), f32);
+      send pitch_12 cast(60 + draw(13), f32);
+      send pitch_13 cast(60 + draw(13), f32);
+      send pitch_14 cast(60 + draw(13), f32);
+      send pitch_15 cast(60 + draw(13), f32);
+      send pitch_16 cast(60 + draw(13), f32);
+   }
+
+   process {}
+}

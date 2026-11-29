@@ -1,0 +1,12 @@
+// Panel values use a separate global path. No voice audio enters the drawing.
+component filar_display {
+    audio_inport f32 spread = 0.0;
+    audio_inport f32 bend = 0.0;
+    audio_inport f32 tail = 0.0;
+    value_inport i32 view = 0;
+    audio_outport f32<4> drawing;
+
+    process {
+        drawing = <spread, bend, tail, view.f32>;
+    }
+}

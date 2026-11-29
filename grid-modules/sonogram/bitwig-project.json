@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.sonogram",
+  "name": "Sonogram",
+  "surface": "grid-module",
+  "target": {
+    "bitwigVersion": "6.1.7",
+    "platform": "windows-x86_64"
+  },
+  "identity": {
+    "uuid": "39e52c1c-4642-4f1e-9bc5-83b036beb1c1",
+    "creator": "Polarity",
+    "category": "Display"
+  },
+  "presentation": {
+    "type": "grid-module",
+    "description": "Shows a scrolling stereo spectrogram from 20 Hz to 20 kHz, with adjustable duration, analysis resolution, and optional time-frequency reassignment.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "help": "live-help.properties",
+    "nitro": [
+      "sonogram.nitro",
+      "history.nitro",
+      "split.nitro",
+      "time_delay.nitro",
+      "split_pair.nitro"
+    ],
+    "sksl": [
+      "sonogram.sksl"
+    ]
+  },
+  "preflight": {
+    "profile": "source-document",
+    "dspTest": "test_sonogram.py",
+    "recallSafety": {
+      "canary": "runtime_magic"
+    },
+    "recallSafetyBySource": {
+      "sonogram.nitro": {
+        "arrays": [
+          {
+            "name": "decimator_delay",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "decimator_taps",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "start_bin",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "end_bin",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "packets",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "analysis_samples",
+            "initialization": "write-before-read"
+          },
+          {
+            "name": "analysis_windows",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "bit_reverse",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "twiddles",
+            "initialization": "explicit-reset"
+          },
+          {
+            "name": "normal_spectrum",
+            "initialization": "write-before-read"
+          },
+          {
+            "name": "time_spectrum",
+            "initialization": "write-before-read"
+          },
+          {
+            "name": "derivative_spectrum",
+            "initialization": "write-before-read"
+          },
+          {
+            "name": "pending_power",
+            "initialization": "explicit-reset"
+          }
+        ]
+      },
+      "history.nitro": {
+        "arrays": [
+          {
+            "name": "history",
+            "initialization": "explicit-reset"
+          }
+        ]
+      },
+      "time_delay.nitro": {
+        "arrays": [
+          {
+            "name": "frames",
+            "initialization": "write-before-read",
+            "readGuard": "if (filled == HALF_COLUMNS)"
+          }
+        ]
+      }
+    }
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": [
+      "python",
+      "{workspace}/build.py",
+      "--output",
+      "{output}"
+    ]
+  },
+  "output": {
+    "path": "build/windows-6.1.7/Sonogram.bwmodule",
+    "libraryPath": "My Modules/Sonogram.bwmodule"
+  }
+}

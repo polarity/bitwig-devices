@@ -1,0 +1,317 @@
+component halftime
+{
+   audio_inport in;
+   audio_inport f32 pitch;
+   value_inport i32 bars = 1;
+   audio_inport f32 fade_ms;
+   audio_inport f32 mix;
+   audio_inport f64 beat_time = 0;
+   audio_inport f32 beat_per_frame = 0;
+   audio_inport f64 bar_length = 4;
+   value_inport bool transport_playing;
+
+   audio_outport out;
+
+   const f32 PI = 3.141592653589793;
+   const i32 MAX_FRAMES = 24 * EC.samplerate;
+
+   f32<>[MAX_FRAMES] buffer_a;
+   f32<>[MAX_FRAMES] buffer_b;
+
+   i32 write_bank = 0;
+   i32 write_position = 0;
+   i64 write_count = 0;
+   i32 bar_slot = 0;
+   i32 bar_count = 0;
+   i64[5] bar_starts;
+   i64 capture_end = 0;
+   i32 capture_frames = 0;
+
+   bool has_playback = false;
+   i32 play_bank = 0;
+   i32 play_start = 0;
+   i32 play_frames = 0;
+   f64 play_phase = 0;
+
+   i32 fade_start = 0;
+   i32 fade_source_frames = 0;
+   i32 fade_frames = 0;
+   i32 fade_index = 0;
+
+   bool previous_playing = false;
+   f64 previous_beat = 0;
+   f32 previous_increment = 0;
+   f64 previous_meter = 0;
+   i64 previous_bar = 0;
+   i32 previous_bars = 0;
+
+   f32 previous_pitch = 100;
+   f32 target_rate = 1;
+   f64 smoothed_rate = 1;
+   f32 wet_availability = 0;
+   i32 runtime_magic = 0;
+
+   i32 wrapBufferIndex(i32 index)
+   {
+      if (index < 0)
+         return index + MAX_FRAMES;
+      if (index >= MAX_FRAMES)
+         return index - MAX_FRAMES;
+      return index;
+   }
+
+   i32 wrapSegmentIndex(i32 index, i32 length)
+   {
+      if (index < 0)
+         index += length;
+      if (index >= length)
+         index -= length;
+      if (index >= length)
+         index -= length;
+      return index;
+   }
+
+   f32<> readBank(i32 bank, i32 index)
+   {
+      i32 wrapped = wrapBufferIndex(index);
+      if (bank == 0)
+         return buffer_a[wrapped];
+      return buffer_b[wrapped];
+   }
+
+   f32<> readPlayback(i32 bank, i32 start, i32 length, f64 cycle_phase)
+   {
+      f64 position = cycle_phase * cast(length, f64);
+      i32 base = cast(position, i32);
+      f32 phase = cast(position - cast(base, f64), f32);
+      f32<> ym1 = readBank(bank, start + wrapSegmentIndex(base - 1, length));
+      f32<> y0 = readBank(bank, start + wrapSegmentIndex(base, length));
+      f32<> y1 = readBank(bank, start + wrapSegmentIndex(base + 1, length));
+      f32<> y2 = readBank(bank, start + wrapSegmentIndex(base + 2, length));
+      f32<> c0 = y0;
+      f32<> c1 = 0.5 * (y1 - ym1);
+      f32<> c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+      f32<> c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
+      return ((c3 * phase + c2) * phase + c1) * phase + c0;
+   }
+
+   void writeCapture(f32<> sample)
+   {
+      if (write_bank == 0)
+         buffer_a[write_position] = sample;
+      else
+         buffer_b[write_position] = sample;
+      write_position = wrapBufferIndex(write_position + 1);
+      write_count++;
+   }
+
+   void markBar(i32 capture_bars)
+   {
+      if (bar_count >= capture_bars)
+      {
+         i32 start_slot = (bar_slot + 5 - capture_bars) % 5;
+         i64 frames = write_count - bar_starts[start_slot];
+         capture_frames = 0;
+         if (frames > 0 && frames <= cast(MAX_FRAMES, i64))
+            capture_frames = cast(frames, i32);
+         capture_end = write_count;
+      }
+      bar_starts[bar_slot] = write_count;
+      bar_slot = (bar_slot + 1) % 5;
+      if (bar_count < 5)
+         bar_count++;
+   }
+
+   i32 selectedBars(i32 bars_value)
+   {
+      return cast(fmax(1.0, fmin(5.0, cast(bars_value, f32))), i32);
+   }
+
+   i32 selectedFadeFrames(f32 fade_value)
+   {
+      f32 milliseconds = fmax(5, fmin(100, fade_value));
+      return cast(milliseconds * 0.001 * cast(EC.samplerate, f32) + 0.5, i32);
+   }
+
+   void resetCapture(i32 bank, i32 position)
+   {
+      write_bank = bank;
+      write_position = position;
+      write_count = 0;
+      bar_count = 0;
+      bar_slot = 0;
+      capture_end = 0;
+      capture_frames = 0;
+   }
+
+   void invalidatePlayback()
+   {
+      resetCapture(0, 0);
+      has_playback = false;
+      play_phase = 0;
+      fade_frames = 0;
+      fade_index = 0;
+      wet_availability = 0;
+   }
+
+   bool captureReady()
+   {
+      return capture_frames > 0 &&
+         write_count - capture_end + cast(capture_frames, i64) <= cast(MAX_FRAMES, i64);
+   }
+
+   void switchBank(i32 requested_fade)
+   {
+      i32 next_write_position = 0;
+      fade_frames = 0;
+      if (has_playback)
+      {
+         // Record in the unused portion of the old bank while it fades out.
+         next_write_position = wrapBufferIndex(play_start + play_frames);
+         fade_start = play_start;
+         fade_source_frames = play_frames;
+         fade_frames = cast(fmin(cast(requested_fade, f32), cast(MAX_FRAMES - play_frames, f32)), i32);
+      }
+      fade_index = 0;
+      i32 age = cast(write_count - capture_end, i32);
+      play_start = wrapBufferIndex(write_position - age - capture_frames);
+      play_frames = capture_frames;
+      play_bank = write_bank;
+      has_playback = true;
+      resetCapture(1 - play_bank, next_write_position);
+   }
+
+   reset
+   {
+      invalidatePlayback();
+      previous_playing = false;
+      previous_pitch = 100;
+      runtime_magic = 0;
+   }
+
+   process
+   {
+      out = in;
+      if (runtime_magic != 1213486161)
+      {
+         invalidatePlayback();
+         previous_playing = false;
+         previous_pitch = 100;
+         runtime_magic = 1213486161;
+      }
+      if ((write_position < 0 || write_position >= MAX_FRAMES) ||
+          (write_count < 0 || bar_slot < 0 || bar_slot >= 5))
+      {
+         invalidatePlayback();
+         previous_playing = false;
+      }
+
+      f32 semitones = floor(fmax(-24, fmin(24, pitch)) + 0.5);
+      if (semitones != previous_pitch)
+      {
+         target_rate = pow(2.0, semitones / 12.0);
+         previous_pitch = semitones;
+      }
+
+      i32 capture_bars = selectedBars(bars);
+      f64 increment = cast(beat_per_frame, f64);
+      f64 meter = fmax(0.000001, bar_length);
+      f64 cycle_beats = cast(capture_bars, f64) * meter;
+      bool playing = transport_playing && increment > 0.0 && bar_length > 0.0 &&
+         cycle_beats <= (cast(MAX_FRAMES, f64) + 0.5) * increment;
+      f64 delta = beat_time - previous_beat;
+      f64 rounding = 0.000000001;
+      i64 bar_index = cast(floor((beat_time + rounding) / meter), i64);
+      bool at_bar = bar_index > previous_bar;
+      bool at_bar_start = fabs(beat_time - cast(bar_index, f64) * meter) <= increment + rounding;
+      bool reanchor = !previous_playing ||
+         delta > 4.0 * increment || capture_bars != previous_bars ||
+         fabs(beat_per_frame - previous_increment) >
+            fmax(0.000000001, previous_increment * 0.001) ||
+         bar_length != previous_meter;
+      if (delta < -rounding)
+      {
+         // A bar-aligned arranger repeat completes the preceding recorded bar.
+         // A backward jump elsewhere has no continuous capture to complete.
+         f64 remaining = cast(previous_bar + 1, f64) * meter - previous_beat;
+         f64 across_wrap = remaining + beat_time - cast(bar_index, f64) * meter;
+         if (at_bar_start && remaining > 0.0 && across_wrap <= increment * 1.01 + rounding)
+         {
+            delta = fmax(0.0, across_wrap);
+            at_bar = true;
+         }
+         else
+            reanchor = true;
+      }
+
+      if (reanchor || (!playing && previous_playing))
+         invalidatePlayback();
+
+      if (playing)
+      {
+         if (reanchor)
+            at_bar = at_bar_start;
+
+         if (at_bar)
+            markBar(capture_bars);
+
+         i32 requested_fade = selectedFadeFrames(fade_ms);
+         bool wrapped = false;
+         if (has_playback)
+         {
+            f64 rate_step = 1.0 / (0.02 * cast(EC.samplerate, f64));
+            f64 rate_error = cast(target_rate, f64) - smoothed_rate;
+            smoothed_rate += fmax(-rate_step, fmin(rate_step, rate_error));
+            // Use only elapsed host beats, including when Beat Time is held.
+            play_phase += fmax(0.0, delta) * smoothed_rate;
+            wrapped = play_phase + rounding >= cycle_beats;
+            if (wrapped)
+               play_phase = fmax(0.0, play_phase - cycle_beats);
+         }
+         else
+            smoothed_rate = cast(target_rate, f64);
+
+         if ((!has_playback || wrapped) && captureReady() && fade_index >= fade_frames)
+         {
+            if (!has_playback)
+               play_phase = fmax(0.0, beat_time - cast(bar_index, f64) * meter) * smoothed_rate;
+            // Adjacent banks join continuously at unity speed.
+            switchBank(smoothed_rate == 1.0 && target_rate == 1.0 ? 0 : requested_fade);
+            if (at_bar)
+               markBar(capture_bars);
+         }
+
+         if (bar_count > 0)
+            writeCapture(in);
+
+         if (has_playback)
+         {
+            f64 cycle_phase = play_phase / cycle_beats;
+            f32<> wet = readPlayback(play_bank, play_start, play_frames, cycle_phase);
+            if (fade_index < fade_frames)
+            {
+               f32<> outgoing = readPlayback(1 - play_bank, fade_start, fade_source_frames, cycle_phase);
+               f32 incoming_gain = cast(fade_index + 1, f32) / cast(fade_frames, f32);
+               wet = outgoing + incoming_gain * (wet - outgoing);
+               fade_index++;
+            }
+
+            f32 normalized_mix = fmax(0, fmin(100, mix)) * 0.01;
+            wet_availability = fmin(1, wet_availability + 1.0 / cast(requested_fade, f32));
+            f32 effective_mix = normalized_mix * wet_availability;
+            if (effective_mix >= 1)
+               out = wet;
+            else if (effective_mix > 0)
+               out = cos(effective_mix * PI * 0.5) * in +
+                  sin(effective_mix * PI * 0.5) * wet;
+         }
+      }
+
+      previous_playing = playing;
+      previous_beat = beat_time;
+      previous_increment = beat_per_frame;
+      previous_meter = bar_length;
+      previous_bar = bar_index;
+      previous_bars = capture_bars;
+   }
+}

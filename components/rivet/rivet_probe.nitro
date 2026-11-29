@@ -1,0 +1,45 @@
+// Note-to-stereo integration probe with the same original event ABI as Rivet.
+component rivet_v1 {
+    event_inport NoteEvent note_in {
+        if (note_in.type == note_in.NOTE_ON) {
+            pitch_value = note_in.key.f32;
+            gate_value = 1.0;
+            trigger_value += 1.0;
+        } else if (note_in.type == note_in.NOTE_OFF && pitch_value == note_in.key.f32) {
+            gate_value = 0.0;
+        }
+    }
+    value_inport i32 octave = 2;
+    audio_inport f32 fine = 0.0;
+    audio_inport f32 glide = 1.3;
+    value_inport bool legato = true;
+    audio_inport f32 drift = 18.0;
+    audio_inport f32 master = 7.2;
+    value_inport bool osc1_on = true; value_inport i32 osc1_range = 3; value_inport i32 osc1_wave = 2; audio_inport f32 osc1_level = 7.0;
+    value_inport bool osc2_on = true; value_inport i32 osc2_range = 3; value_inport i32 osc2_wave = 3; audio_inport f32 osc2_level = 5.7; audio_inport f32 osc2_detune = -0.08;
+    value_inport bool osc3_on = false; value_inport i32 osc3_range = 3; value_inport i32 osc3_wave = 2; audio_inport f32 osc3_level = 0.0; audio_inport f32 osc3_detune = 0.0;
+    value_inport i32 noise_type = 0; audio_inport f32 noise_level = 0.0; audio_inport f32 load = 48.0; audio_inport f32 feedback = 0.0; value_inport i32 feedback_type = 0;
+    audio_inport f32 cutoff = 8.4; audio_inport f32 resonance = 1.2; audio_inport f32 contour = 2.0; value_inport i32 filter_polarity = 0; value_inport i32 keytrack = 2;
+    audio_inport f32 filter_attack = 2.7; audio_inport f32 filter_decay = 5.64; audio_inport f32 filter_sustain = 0.0; value_inport bool filter_release = true;
+    audio_inport f32 amp_attack = 1.95; audio_inport f32 amp_decay = 5.86; audio_inport f32 amp_sustain = 0.78; value_inport bool amp_release = true;
+    audio_inport f32 mod_amount = 0.0; audio_inport f32 mod_mix = 0.0; value_inport bool pitch_mod = true; value_inport bool filter_mod = false; value_inport bool lfo_mode = false;
+    audio_outport f32<2> out_lr;
+    f32 pitch_value = 60.0;
+    f32 gate_value = 0.0;
+    f32 trigger_value = 0.0;
+    f32 phase = 0.0;
+    f32 limit(f32 value, f32 minimum, f32 maximum) {
+        if (value < minimum) return minimum;
+        if (value > maximum) return maximum;
+        return value;
+    }
+    process {
+        f32 frequency = 440.0 * exp(log(2.0) * ((pitch_value + (octave.f32 - 2.0) * 12.0 + fine - 69.0) / 12.0));
+        phase += frequency / EC.samplerate;
+        phase -= floor(phase);
+        f32 signal = sin(phase * 6.283185307179586) * gate_value * master * 0.08;
+        // Keep every declared input in the exact probe ABI without changing sound.
+        signal += 0.0 * (trigger_value + glide + drift + osc1_level + osc2_level + osc2_detune + osc3_level + osc3_detune + noise_level + load + feedback + cutoff + resonance + contour + filter_attack + filter_decay + filter_sustain + amp_attack + amp_decay + amp_sustain + mod_amount + mod_mix);
+        out_lr = <signal, signal>;
+    }
+}

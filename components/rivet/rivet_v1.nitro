@@ -1,0 +1,664 @@
+// Original Rivet v1 mono synthesizer DSP.
+// Voice selection and synthesis are implemented here without host donor DSP.
+component rivet_v1 {
+    event_inport NoteEvent note_in {
+        if (note_magic != 5391698) {
+            note_magic = 5391698;
+            for (i32 i = 0; i < 128; ++i) note_order[i] = 0;
+            note_serial = 0;
+            note_pitch = 60.0;
+            note_gate = 0.0;
+        }
+        if (note_in.key >= 0 && note_in.key < 128) {
+            if (note_in.type == note_in.NOTE_ON) {
+                note_serial += 1;
+                note_order[note_in.key] = note_serial;
+                note_pitch = note_in.key.f32;
+                note_gate = 1.0;
+            } else if (note_in.type == note_in.NOTE_OFF) {
+                note_order[note_in.key] = 0;
+                if (note_pitch == note_in.key.f32) {
+                    i32 newest = 0;
+                    i32 key = -1;
+                    for (i32 i = 0; i < 128; ++i) {
+                        if (note_order[i] > newest) {
+                            newest = note_order[i];
+                            key = i;
+                        }
+                    }
+                    if (key >= 0) {
+                        note_pitch = key.f32;
+                        note_serial += 1;
+                    } else {
+                        note_gate = 0.0;
+                    }
+                }
+            }
+        }
+    }
+
+    value_inport i32 octave = 2;
+    audio_inport f32 fine = 0.0;
+    audio_inport f32 glide = 1.3;
+    value_inport bool legato = true;
+    audio_inport f32 drift = 18.0;
+    audio_inport f32 master = 7.2;
+
+    value_inport bool osc1_on = true;
+    value_inport i32 osc1_range = 3;
+    value_inport i32 osc1_wave = 2;
+    audio_inport f32 osc1_level = 7.0;
+
+    value_inport bool osc2_on = true;
+    value_inport i32 osc2_range = 3;
+    value_inport i32 osc2_wave = 3;
+    audio_inport f32 osc2_level = 5.7;
+    audio_inport f32 osc2_detune = -0.08;
+
+    value_inport bool osc3_on = false;
+    value_inport i32 osc3_range = 3;
+    value_inport i32 osc3_wave = 2;
+    audio_inport f32 osc3_level = 0.0;
+    audio_inport f32 osc3_detune = 0.0;
+
+    value_inport i32 noise_type = 0;
+    audio_inport f32 noise_level = 0.0;
+    audio_inport f32 load = 48.0;
+    audio_inport f32 feedback = 0.0;
+    value_inport i32 feedback_type = 0;
+
+    audio_inport f32 cutoff = 8.4;
+    audio_inport f32 resonance = 1.2;
+    audio_inport f32 contour = 2.0;
+    value_inport i32 filter_polarity = 0;
+    value_inport i32 keytrack = 2;
+
+    audio_inport f32 filter_attack = 2.7;
+    audio_inport f32 filter_decay = 5.64;
+    audio_inport f32 filter_sustain = 0.0;
+    value_inport bool filter_release = true;
+    audio_inport f32 amp_attack = 1.95;
+    audio_inport f32 amp_decay = 5.86;
+    audio_inport f32 amp_sustain = 0.78;
+    value_inport bool amp_release = true;
+
+    // Modulation bus: oscillator 3 and pink noise, scaled by the amount.
+    audio_inport f32 mod_amount = 0.0;
+    audio_inport f32 mod_mix = 0.0;
+    value_inport bool pitch_mod = true;
+    value_inport bool filter_mod = false;
+    value_inport bool lfo_mode = false;
+
+    audio_outport f32<2> out_lr;
+
+    i32 runtime_magic = 0;
+    f32 s_fine = 0.0;
+    f32 s_glide = 1.3;
+    f32 s_drift = 18.0;
+    f32 s_master = 7.2;
+    f32 s_osc1_level = 7.0;
+    f32 s_osc2_level = 5.7;
+    f32 s_osc3_level = 0.0;
+    f32 s_osc2_detune = -0.08;
+    f32 s_osc3_detune = 0.0;
+    f32 s_noise_level = 0.0;
+    f32 s_load = 48.0;
+    f32 s_feedback = 0.0;
+    f32 s_cutoff = 8.4;
+    f32 s_resonance = 1.2;
+    f32 s_contour = 2.0;
+    f32 s_filter_attack = 2.7;
+    f32 s_filter_decay = 5.64;
+    f32 s_filter_sustain = 0.0;
+    f32 s_amp_attack = 1.95;
+    f32 s_amp_decay = 5.86;
+    f32 s_amp_sustain = 0.78;
+    f32 s_mod_amount = 0.0;
+    f32 s_mod_mix = 0.0;
+    bool filter_attacking = false;
+    bool amp_attacking = false;
+
+    f32 phase1 = 0.173;
+    f32 phase2 = 0.346;
+    f32 phase3 = 0.519;
+    f32 pitch_state = 60.0;
+    f32 previous_gate = 0.0;
+    f32 previous_trigger = -1.0;
+    f32 previous_pitch = 60.0;
+    i32[128] note_order;
+    i32 note_magic = 0;
+    i32 note_serial = 0;
+    f32 note_pitch = 60.0;
+    f32 note_gate = 0.0;
+    f32 filter_env = 0.0;
+    f32 amp_env = 0.0;
+    f32 feedback_sample = 0.0;
+    i32 noise_state = 1380537925;
+    i32 drift_seed = 1146244422;
+    f32 pink0 = 0.0;
+    f32 pink1 = 0.0;
+    f32 pink2 = 0.0;
+    f32 drift1 = 0.0;
+    f32 drift2 = 0.0;
+    f32 drift3 = 0.0;
+
+    // Decimation filter states: four transposed direct-form II sections.
+    f32 da1 = 0.0;
+    f32 da2 = 0.0;
+    f32 db1 = 0.0;
+    f32 db2 = 0.0;
+    f32 dc1 = 0.0;
+    f32 dc2 = 0.0;
+    f32 dd1 = 0.0;
+    f32 dd2 = 0.0;
+    // Output coupling: one-pole DC blocker states.
+    f32 block_x = 0.0;
+    f32 block_y = 0.0;
+
+    // Warm-started five-variable ladder solution and four TPT states.
+    f32 ld = 0.0;
+    f32 ly1 = 0.0;
+    f32 ly2 = 0.0;
+    f32 ly3 = 0.0;
+    f32 ly4 = 0.0;
+    f32 ls1 = 0.0;
+    f32 ls2 = 0.0;
+    f32 ls3 = 0.0;
+    f32 ls4 = 0.0;
+    f32 stable_d = 0.0;
+    f32 stable_y1 = 0.0;
+    f32 stable_y2 = 0.0;
+    f32 stable_y3 = 0.0;
+    f32 stable_y4 = 0.0;
+    f32 ladder_input = 0.0;
+    f32 ladder_g = 0.0;
+    f32 ladder_k = 0.0;
+
+    f32 limit(f32 value, f32 minimum, f32 maximum) {
+        if (value < minimum) return minimum;
+        if (value > maximum) return maximum;
+        return value;
+    }
+    f32 smooth(f32 x, f32 target, f32 coefficient) {
+        f32 next = x + coefficient * (target - x);
+        if (next == x || fabs(next - target) < 0.000001) next = target;
+        return next;
+    }
+    f32 fast_tanh(f32 value) {
+        f32 x = limit(value, -3.0, 3.0);
+        f32 x2 = x * x;
+        return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+    }
+    f32 fast_tanh_d(f32 value) {
+        if (value <= -3.0 || value >= 3.0) return 0.0;
+        f32 x2 = value * value;
+        f32 denominator = 27.0 + 9.0 * x2;
+        return (729.0 - 162.0 * x2 + 9.0 * x2 * x2) / (denominator * denominator);
+    }
+    f32 sat_v(f32 value) { return 0.052 * fast_tanh(value / 0.052); }
+    f32 sat_v_d(f32 value) { return fast_tanh_d(value / 0.052); }
+    f32 poly_blep(f32 phase, f32 increment) {
+        if (phase < increment) {
+            f32 t = phase / fmax(increment, 0.00000001);
+            return t + t - t * t - 1.0;
+        }
+        if (phase > 1.0 - increment) {
+            f32 t = (phase - 1.0) / fmax(increment, 0.00000001);
+            return t * t + t + t + 1.0;
+        }
+        return 0.0;
+    }
+    // Uniform white noise in [-1, 1) from a wrapped 32-bit LCG state.
+    f32 white_from(i32 state) {
+        f32 value = state.f32 * 0.0000000004656612873;
+        value = value - floor(value);
+        return value * 2.0 - 1.0;
+    }
+    f32 pulse_width(i32 waveform) {
+        if (waveform == 4) return 0.25;
+        if (waveform >= 5) return 0.125;
+        return 0.5;
+    }
+    // Triangle, tri/saw, saw, and three DC-free pulse widths. Oscillator 3
+    // (index 2) uses a reversed saw.
+    f32 oscillator_wave(i32 oscillator, i32 waveform, f32 phase, f32 increment) {
+        f32 triangle = 4.0 * fabs(phase - 0.5) - 1.0;
+        if (waveform <= 0) return triangle;
+        f32 saw = 2.0 * phase - 1.0 - poly_blep(phase, increment);
+        if (waveform == 1) return 0.58 * triangle + 0.42 * saw;
+        if (waveform == 2) {
+            if (oscillator == 2) return 0.18 * triangle - 0.82 * saw;
+            return saw;
+        }
+        f32 width = pulse_width(waveform);
+        f32 square = -1.0;
+        if (phase < width) square = 1.0;
+        f32 edge = phase - width;
+        if (edge < 0.0) edge += 1.0;
+        square += poly_blep(phase, increment) - poly_blep(edge, increment);
+        // Remove the analytic mean: the mixer input is AC coupled.
+        return square - (2.0 * width - 1.0);
+    }
+    // Contour time controls are 0..10 dials: 1 ms to 10 s, one decade per
+    // 2.5 units, so short times get most of the travel.
+    f32 contour_seconds(f32 knob) {
+        return 0.001 * exp(0.9210340372 * limit(knob, 0.0, 10.0));
+    }
+    f32 note_frequency(f32 semitone) {
+        return 440.0 * exp(0.6931471805599453 * ((semitone - 69.0) / 12.0));
+    }
+    f32 range_semitones(i32 value) {
+        if (value <= 0) return -48.0;
+        if (value == 1) return -24.0;
+        if (value == 2) return -12.0;
+        if (value == 3) return 0.0;
+        if (value == 4) return 12.0;
+        return 24.0;
+    }
+    f32 mix_gain(f32 knob) {
+        f32 x = limit(knob * 0.1, 0.0, 1.0);
+        return 0.00412062 + 0.99587938 * exp(log(fmax(x, 0.00000001)) * 1.108766);
+    }
+    f32 calibrated_pitch(i32 oscillator, i32 waveform) {
+        // Original Rivet defaults for DSP_SPEC TBD-MEASURE calibration cells.
+        if (oscillator == 0) {
+            if (waveform == 0) return -1.8;
+            if (waveform == 1) return -1.1;
+            if (waveform == 2) return -0.7;
+            if (waveform == 3) return -0.4;
+            if (waveform == 4) return 0.1;
+            return 0.7;
+        }
+        if (oscillator == 1) {
+            if (waveform == 0) return 1.2;
+            if (waveform == 1) return 0.8;
+            if (waveform == 2) return 0.5;
+            if (waveform == 3) return 0.2;
+            if (waveform == 4) return -0.4;
+            return -0.9;
+        }
+        if (waveform == 0) return -2.5;
+        if (waveform == 1) return -1.7;
+        if (waveform == 2) return -1.0;
+        if (waveform == 3) return -0.2;
+        if (waveform == 4) return 0.5;
+        return 1.1;
+    }
+    f32 calibrated_gain(i32 oscillator, i32 waveform) {
+        if (oscillator == 0) {
+            if (waveform == 0) return 0.982;
+            if (waveform == 1) return 0.995;
+            if (waveform == 2) return 1.000;
+            if (waveform == 3) return 0.992;
+            if (waveform == 4) return 0.987;
+            return 0.976;
+        }
+        if (oscillator == 1) {
+            if (waveform == 0) return 0.989;
+            if (waveform == 1) return 1.004;
+            if (waveform == 2) return 1.008;
+            if (waveform == 3) return 0.997;
+            if (waveform == 4) return 0.991;
+            return 0.981;
+        }
+        if (waveform == 0) return 0.976;
+        if (waveform == 1) return 0.990;
+        if (waveform == 2) return 0.996;
+        if (waveform == 3) return 0.986;
+        if (waveform == 4) return 0.982;
+        return 0.972;
+    }
+    f32 cutoff_hz(f32 knob) {
+        f32 x = limit(knob, 0.0, 10.0);
+        if (x < 3.0) return exp(log(20.0) + (x / 3.0) * log(141.0 / 20.0));
+        if (x < 4.0) return exp(log(141.0) + (x - 3.0) * log(317.0 / 141.0));
+        if (x < 5.0) return exp(log(317.0) + (x - 4.0) * log(677.0 / 317.0));
+        if (x < 6.0) return exp(log(677.0) + (x - 5.0) * log(1610.0 / 677.0));
+        if (x < 7.0) return exp(log(1610.0) + (x - 6.0) * log(2844.0 / 1610.0));
+        if (x < 8.0) return exp(log(2844.0) + (x - 7.0) * log(4759.0 / 2844.0));
+        return exp(log(4759.0) + ((x - 8.0) * 0.5) * log(20000.0 / 4759.0));
+    }
+
+    // One Newton iteration for the full differential-pair plus four-stage
+    // cyclic Jacobian. Calls are explicitly unrolled for Nitro portability.
+    void ladder_iteration() {
+        f32 differential_input = ladder_input - ladder_k * ly4;
+        f32 sd = sat_v(differential_input);
+        f32 sy1 = sat_v(ly1);
+        f32 sy2 = sat_v(ly2);
+        f32 sy3 = sat_v(ly3);
+        f32 sy4 = sat_v(ly4);
+        f32 qd = sat_v_d(differential_input);
+        f32 q1 = sat_v_d(ly1);
+        f32 q2 = sat_v_d(ly2);
+        f32 q3 = sat_v_d(ly3);
+        f32 q4 = sat_v_d(ly4);
+        f32 r0 = ld - sd;
+        f32 r1 = ly1 - ls1 - ladder_g * (ld - sy1);
+        f32 r2 = ly2 - ls2 - ladder_g * (sy1 - sy2);
+        f32 r3 = ly3 - ls3 - ladder_g * (sy2 - sy3);
+        f32 r4 = ly4 - ls4 - ladder_g * (sy3 - sy4);
+        f32 a = ladder_k * qd;
+        f32 d1 = 1.0 + ladder_g * q1;
+        f32 d2 = 1.0 + ladder_g * q2;
+        f32 d3 = 1.0 + ladder_g * q3;
+        f32 d4 = 1.0 + ladder_g * q4;
+        f32 c1 = -ladder_g;
+        f32 c2 = -ladder_g * q1;
+        f32 c3 = -ladder_g * q2;
+        f32 c4 = -ladder_g * q3;
+        f32 a1 = -r1 / d1;
+        f32 b1 = -c1 / d1;
+        f32 a2 = (-r2 - c2 * a1) / d2;
+        f32 b2 = (-c2 * b1) / d2;
+        f32 a3 = (-r3 - c3 * a2) / d3;
+        f32 b3 = (-c3 * b2) / d3;
+        f32 a4 = (-r4 - c4 * a3) / d4;
+        f32 b4 = (-c4 * b3) / d4;
+        f32 dd = (-r0 - a * a4) / fmax(0.000000001, 1.0 + a * b4);
+        f32 dy1 = a1 + b1 * dd;
+        f32 dy2 = a2 + b2 * dd;
+        f32 dy3 = a3 + b3 * dd;
+        f32 dy4 = a4 + b4 * dd;
+        ld += limit(dd, -0.2, 0.2);
+        ly1 += limit(dy1, -0.2, 0.2);
+        ly2 += limit(dy2, -0.2, 0.2);
+        ly3 += limit(dy3, -0.2, 0.2);
+        ly4 += limit(dy4, -0.2, 0.2);
+    }
+    f32 ladder_step(f32 input_value, f32 cutoff_value, f32 resonance_value, f32 internal_rate) {
+        ladder_input = input_value;
+        f32 angle = 3.141592653589793 * limit(cutoff_value, 8.0, internal_rate * 0.45) / internal_rate;
+        // cutoff_value is the -3 dB target of the complete LP4 output, not the
+        // pole frequency of every stage. Compensate the four cascaded TPT
+        // stages, while retaining the previously tested 0.45*rate stability
+        // ceiling for the internal coefficient.
+        ladder_g = limit(
+            2.2989592227534716 * sin(angle) / fmax(0.000001, cos(angle)),
+            0.000001,
+            6.313751514675041
+        );
+        ladder_k = 4.15 * limit(resonance_value, 0.0, 1.0);
+        ladder_iteration();
+        ladder_iteration();
+        ladder_iteration();
+        ladder_iteration();
+        bool valid = ld == ld && ly1 == ly1 && ly2 == ly2 && ly3 == ly3 && ly4 == ly4;
+        valid = valid && fabs(ld) < 4.0 && fabs(ly1) < 4.0 && fabs(ly2) < 4.0;
+        valid = valid && fabs(ly3) < 4.0 && fabs(ly4) < 4.0;
+        if (!valid) {
+            ld = stable_d; ly1 = stable_y1; ly2 = stable_y2;
+            ly3 = stable_y3; ly4 = stable_y4;
+        } else {
+            stable_d = ld; stable_y1 = ly1; stable_y2 = ly2;
+            stable_y3 = ly3; stable_y4 = ly4;
+        }
+        ls1 = 2.0 * ly1 - ls1;
+        ls2 = 2.0 * ly2 - ls2;
+        ls3 = 2.0 * ly3 - ls3;
+        ls4 = 2.0 * ly4 - ls4;
+        return ly4;
+    }
+
+    reset { runtime_magic = 0; note_magic = 0; }
+
+    start {
+        for (i32 i = 0; i < 128; ++i) note_order[i] = 0;
+        note_magic = 5391698;
+        note_serial = 0;
+        note_pitch = 60.0;
+        note_gate = 0.0;
+    }
+
+    process {
+        f32 pitch_value = note_pitch;
+        f32 gate_value = note_gate;
+        f32 trigger_value = note_serial.f32;
+        // Preserve the released note's pitch throughout its envelope tail.
+        if (gate_value <= 0.5) pitch_value = previous_pitch;
+        if (runtime_magic != 5391698) {
+            runtime_magic = 5391698;
+            if (note_magic != 5391698) {
+                note_magic = 5391698;
+                for (i32 i = 0; i < 128; ++i) note_order[i] = 0;
+                note_serial = 0;
+                note_pitch = 60.0;
+                note_gate = 0.0;
+            }
+            s_fine = fine; s_glide = glide;
+            s_drift = drift; s_master = master;
+            s_osc1_level = osc1_level; s_osc2_level = osc2_level; s_osc3_level = osc3_level;
+            s_osc2_detune = osc2_detune; s_osc3_detune = osc3_detune;
+            s_noise_level = noise_level; s_load = load; s_feedback = feedback;
+            s_cutoff = cutoff; s_resonance = resonance; s_contour = contour;
+            s_filter_attack = filter_attack; s_filter_decay = filter_decay; s_filter_sustain = filter_sustain;
+            s_amp_attack = amp_attack; s_amp_decay = amp_decay; s_amp_sustain = amp_sustain;
+            s_mod_amount = mod_amount; s_mod_mix = mod_mix;
+            pitch_state = pitch_value + (octave.f32 - 2.0) * 12.0 + fine;
+            previous_pitch = pitch_value; previous_trigger = trigger_value;
+            filter_attacking = false; amp_attacking = false;
+        }
+
+        f32 control_k = 1.0 - exp(-100.0 / EC.samplerate);
+        s_fine = smooth(s_fine, fine, control_k); s_glide = smooth(s_glide, glide, control_k);
+        s_drift = smooth(s_drift, drift, control_k); s_master = smooth(s_master, master, control_k);
+        s_osc1_level = smooth(s_osc1_level, osc1_level, control_k);
+        s_osc2_level = smooth(s_osc2_level, osc2_level, control_k);
+        s_osc3_level = smooth(s_osc3_level, osc3_level, control_k);
+        s_osc2_detune = smooth(s_osc2_detune, osc2_detune, control_k);
+        s_osc3_detune = smooth(s_osc3_detune, osc3_detune, control_k);
+        s_noise_level = smooth(s_noise_level, noise_level, control_k);
+        s_load = smooth(s_load, load, control_k); s_feedback = smooth(s_feedback, feedback, control_k);
+        s_cutoff = smooth(s_cutoff, cutoff, control_k); s_resonance = smooth(s_resonance, resonance, control_k);
+        s_contour = smooth(s_contour, contour, control_k);
+        s_filter_attack = smooth(s_filter_attack, filter_attack, control_k);
+        s_filter_decay = smooth(s_filter_decay, filter_decay, control_k);
+        s_filter_sustain = smooth(s_filter_sustain, filter_sustain, control_k);
+        s_amp_attack = smooth(s_amp_attack, amp_attack, control_k);
+        s_amp_decay = smooth(s_amp_decay, amp_decay, control_k);
+        s_amp_sustain = smooth(s_amp_sustain, amp_sustain, control_k);
+        s_mod_amount = smooth(s_mod_amount, mod_amount, control_k);
+        s_mod_mix = smooth(s_mod_mix, mod_mix, control_k);
+
+        bool gate_now = gate_value > 0.5;
+        bool trigger_rise = trigger_value > previous_trigger;
+        // Legato selects single triggering; glide is independent of it.
+        bool trigger_now = gate_now && (previous_gate <= 0.5 || (trigger_rise && !legato));
+        // The note pitch is not smoothed: only the glide circuit slews it.
+        f32 target_pitch = pitch_value + (octave.f32 - 2.0) * 12.0 + s_fine;
+        if (s_glide > 0.001) {
+            f32 glide_seconds = 0.0015 * exp(log(2000.0) * limit(s_glide * 0.1, 0.0, 1.0));
+            f32 glide_k = 1.0 - exp(-1.0 / (glide_seconds * EC.samplerate));
+            pitch_state += glide_k * (target_pitch - pitch_state);
+        } else pitch_state = target_pitch;
+
+        // Contours. The attack charges toward 1.25 and is cut at 1.0, so the
+        // attack control is the time to the peak. A disabled release still
+        // discharges within a few milliseconds instead of stepping to zero.
+        f32 fast_release_k = 1.0 - exp(-1.0 / (0.004 * EC.samplerate));
+        f32 attack_k = 1.0 - exp(-1.6094379124 / (contour_seconds(s_filter_attack) * EC.samplerate));
+        f32 decay_k = 1.0 - exp(-1.0 / (contour_seconds(s_filter_decay) * EC.samplerate));
+        if (gate_now) {
+            if (trigger_now) filter_attacking = true;
+            if (filter_attacking) {
+                filter_env += attack_k * (1.25 - filter_env);
+                if (filter_env >= 1.0) { filter_env = 1.0; filter_attacking = false; }
+            } else filter_env += decay_k * (limit(s_filter_sustain, 0.0, 1.0) - filter_env);
+        } else {
+            filter_attacking = false;
+            if (filter_release) filter_env -= decay_k * filter_env;
+            else filter_env -= fast_release_k * filter_env;
+            if (filter_env < 0.00001) filter_env = 0.0;
+        }
+        attack_k = 1.0 - exp(-1.6094379124 / (contour_seconds(s_amp_attack) * EC.samplerate));
+        decay_k = 1.0 - exp(-1.0 / (contour_seconds(s_amp_decay) * EC.samplerate));
+        if (gate_now) {
+            if (trigger_now) amp_attacking = true;
+            if (amp_attacking) {
+                amp_env += attack_k * (1.25 - amp_env);
+                if (amp_env >= 1.0) { amp_env = 1.0; amp_attacking = false; }
+            } else amp_env += decay_k * (limit(s_amp_sustain, 0.0, 1.0) - amp_env);
+        } else {
+            amp_attacking = false;
+            if (amp_release) amp_env -= decay_k * amp_env;
+            else amp_env -= fast_release_k * amp_env;
+            if (amp_env < 0.00001) amp_env = 0.0;
+        }
+
+        // Independent slow pitch drift per oscillator. Each one-pole output
+        // is normalised to unit RMS; full drift is 0.05 semitones RMS.
+        f32 drift_k = 1.0 - exp(-2.3247785637 / EC.samplerate);
+        f32 drift_gain = exp(0.5 * log(3.0 * (2.0 - drift_k) / drift_k))
+            * limit(s_drift * 0.01, 0.0, 1.0) * 0.05;
+        drift_seed = drift_seed * 1664525 + 1013904223;
+        drift1 += drift_k * (white_from(drift_seed) - drift1);
+        drift_seed = drift_seed * 1664525 + 1013904223;
+        drift2 += drift_k * (white_from(drift_seed) - drift2);
+        drift_seed = drift_seed * 1664525 + 1013904223;
+        drift3 += drift_k * (white_from(drift_seed) - drift3);
+
+        // The internal rate is 176.4 or 192 kHz for all common host rates.
+        i32 oversample = 4;
+        if (EC.samplerate >= 88200.0) oversample = 2;
+        if (EC.samplerate >= 176400.0) oversample = 1;
+        f32 internal_rate = EC.samplerate * oversample.f32;
+
+        // Eighth-order elliptic decimation low-pass at 0.45 x host rate.
+        f32 fa0 = 0.0016008635; f32 fa1 = 0.0019613202; f32 fa3 = -1.4044577174; f32 fa4 = 0.5154433609;
+        f32 fb1 = -0.5342733668; f32 fb3 = -1.4070165157; f32 fb4 = 0.6567853376;
+        f32 fc1 = -1.0723014214; f32 fc3 = -1.4189004118; f32 fc4 = 0.8199740565;
+        f32 fd1 = -1.2243734632; f32 fd3 = -1.4530177289; f32 fd4 = 0.9456121310;
+        if (oversample == 2) {
+            fa0 = 0.0132091328; fa1 = 0.0241514611; fa3 = -0.8075471912; fa4 = 0.2207519387;
+            fb1 = 1.0243434634; fb3 = -0.5758495473; fb4 = 0.4695440096;
+            fc1 = 0.4723317683; fc3 = -0.3501329196; fc4 = 0.7320645324;
+            fd1 = 0.2527137569; fd3 = -0.2411566067; fd4 = 0.9199357183;
+        }
+
+        // In LFO mode oscillator 3 leaves the keyboard and its tune control
+        // covers a wider range.
+        f32 keyboard3 = pitch_state;
+        f32 tune3 = s_osc3_detune;
+        if (lfo_mode) { keyboard3 = 36.0; tune3 = s_osc3_detune * 4.8; }
+        f32 base1 = note_frequency(pitch_state + range_semitones(osc1_range) + drift1 * drift_gain
+            + calibrated_pitch(0, osc1_wave) * 0.01) / internal_rate;
+        f32 base2 = note_frequency(pitch_state + range_semitones(osc2_range) + s_osc2_detune + drift2 * drift_gain
+            + calibrated_pitch(1, osc2_wave) * 0.01) / internal_rate;
+        f32 increment3 = limit(note_frequency(keyboard3 + range_semitones(osc3_range) + tune3 + drift3 * drift_gain
+            + calibrated_pitch(2, osc3_wave) * 0.01) / internal_rate, 0.00000001, 0.45);
+        f32 gain1 = calibrated_gain(0, osc1_wave) * mix_gain(s_osc1_level);
+        f32 gain2 = calibrated_gain(1, osc2_wave) * mix_gain(s_osc2_level);
+        f32 gain3 = calibrated_gain(2, osc3_wave) * mix_gain(s_osc3_level);
+        if (!osc1_on) gain1 *= 0.00412062;
+        if (!osc2_on) gain2 *= 0.00412062;
+        if (!osc3_on) gain3 *= 0.00412062;
+        f32 noise_gain = mix_gain(s_noise_level);
+
+        f32 amount = limit(s_mod_amount * 0.1, 0.0, 1.0);
+        f32 source_mix = limit(s_mod_mix * 0.1, 0.0, 1.0);
+        // Squared taper: fine vibrato at low settings, an octave at maximum.
+        f32 pitch_depth = 0.0;
+        if (pitch_mod) pitch_depth = amount * amount * 12.0;
+        f32 filter_depth = 0.0;
+        if (filter_mod) filter_depth = amount * amount * 36.0;
+
+        f32 load_blend = limit(s_load * 0.01, 0.0, 1.0);
+        f32 drive = 1.0 + 2.992 * load_blend;
+        f32 feedback_gain = limit(s_feedback * 0.1, 0.0, 1.0) * 0.72;
+        f32 polarity = 1.0; if (filter_polarity != 0) polarity = -1.0;
+        f32 tracking = 0.0;
+        if (keytrack == 1) tracking = 0.3333333333;
+        if (keytrack == 2) tracking = 0.6666666667;
+        if (keytrack >= 3) tracking = 1.0;
+        f32 modulation_st = (pitch_state - 60.0) * tracking
+            + polarity * 96.0 * limit(s_contour * 0.1, 0.0, 1.0) * filter_env;
+        f32 filter_frequency = cutoff_hz(s_cutoff) * exp(0.6931471805599453 * modulation_st / 12.0);
+        f32 resonance_value = s_resonance * 0.1;
+        f32 vca_drive = 0.8 + 0.35 * amp_env;
+        f32 pink_k0 = 103.6725576 / internal_rate;
+        f32 pink_k1 = 1665.0441064 / internal_rate;
+        f32 pink_k2 = 24504.4226980 / internal_rate;
+        f32 accumulator = 0.0;
+
+        for (i32 substep = 0; substep < oversample; ++substep) {
+            noise_state = noise_state * 1664525 + 1013904223;
+            f32 white = white_from(noise_state);
+            pink0 += pink_k0 * (white - pink0);
+            pink1 += pink_k1 * (white - pink1);
+            pink2 += pink_k2 * (white - pink2);
+            f32 pink = 0.5 * (42.1 * pink0 + 8.01 * pink1 + 2.448 * pink2 + 0.1848 * white);
+
+            // Oscillator 3 comes first: it also feeds the modulation bus,
+            // ahead of its mixer switch and level.
+            f32 wave3 = oscillator_wave(2, osc3_wave, phase3, increment3);
+            f32 mod_signal = wave3 + source_mix * (pink - wave3);
+            f32 increment1 = base1;
+            f32 increment2 = base2;
+            if (pitch_depth > 0.0) {
+                f32 ratio = exp(0.0577622650 * pitch_depth * mod_signal);
+                increment1 = base1 * ratio;
+                increment2 = base2 * ratio;
+            }
+            increment1 = limit(increment1, 0.00000001, 0.45);
+            increment2 = limit(increment2, 0.00000001, 0.45);
+            f32 mixed = oscillator_wave(0, osc1_wave, phase1, increment1) * gain1;
+            mixed += oscillator_wave(1, osc2_wave, phase2, increment2) * gain2;
+            mixed += wave3 * gain3;
+            phase1 += increment1; phase1 -= floor(phase1);
+            phase2 += increment2; phase2 -= floor(phase2);
+            phase3 += increment3; phase3 -= floor(phase3);
+            f32 noise = white; if (noise_type != 0) noise = pink;
+            mixed += noise * noise_gain;
+
+            f32 feedback_shaped = fast_tanh(feedback_sample * 2.3);
+            if (feedback_type != 0) feedback_shaped = feedback_sample / (1.0 + 1.7 * fabs(feedback_sample));
+            f32 driven = mixed * 0.23 * drive;
+            f32 curved = fast_tanh(1.35 * driven) / 1.35;
+            driven = driven * (1.0 - 0.58 * load_blend) + curved * 0.58 * load_blend;
+            driven += feedback_shaped * feedback_gain;
+
+            f32 cutoff_now = filter_frequency;
+            if (filter_depth > 0.0) cutoff_now = filter_frequency * exp(0.0577622650 * filter_depth * mod_signal);
+            f32 filtered = ladder_step(driven * 0.08, cutoff_now, resonance_value, internal_rate) / 0.08;
+            f32 pre_master = fast_tanh(filtered * vca_drive) * amp_env;
+            feedback_sample = pre_master;
+
+            if (oversample > 1) {
+                f32 stage = fa0 * pre_master + da1;
+                da1 = fa1 * pre_master - fa3 * stage + da2;
+                da2 = fa0 * pre_master - fa4 * stage;
+                f32 next = stage + db1;
+                db1 = fb1 * stage - fb3 * next + db2;
+                db2 = stage - fb4 * next;
+                stage = next + dc1;
+                dc1 = fc1 * next - fc3 * stage + dc2;
+                dc2 = next - fc4 * stage;
+                next = stage + dd1;
+                dd1 = fd1 * stage - fd3 * next + dd2;
+                dd2 = stage - fd4 * next;
+                accumulator = next;
+            } else accumulator = pre_master;
+        }
+
+        // Keep the idle decimator out of the denormal range.
+        if (fabs(da1) < 0.000000000000001) da1 = 0.0;
+        if (fabs(da2) < 0.000000000000001) da2 = 0.0;
+        if (fabs(db1) < 0.000000000000001) db1 = 0.0;
+        if (fabs(db2) < 0.000000000000001) db2 = 0.0;
+        if (fabs(dc1) < 0.000000000000001) dc1 = 0.0;
+        if (fabs(dc2) < 0.000000000000001) dc2 = 0.0;
+        if (fabs(dd1) < 0.000000000000001) dd1 = 0.0;
+        if (fabs(dd2) < 0.000000000000001) dd2 = 0.0;
+
+        // AC-coupled output: asymmetric waves leave an offset after the
+        // saturating stages. The corner is 5 Hz.
+        block_y = accumulator - block_x + (1.0 - 31.4159265359 / EC.samplerate) * block_y;
+        block_x = accumulator;
+        if (fabs(block_y) < 0.000000000000001) block_y = 0.0;
+        f32 output = block_y * limit(s_master * 0.1, 0.0, 1.0);
+        out_lr = <output, output>;
+        previous_gate = gate_value;
+        previous_trigger = trigger_value;
+        previous_pitch = pitch_value;
+    }
+}

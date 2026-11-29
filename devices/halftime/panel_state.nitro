@@ -1,0 +1,41 @@
+component halftime_panel_state
+{
+   audio_inport f32 pitch;
+   value_inport i32 bars = 1;
+   audio_inport f32 fade_ms;
+   audio_inport f32 mix;
+   audio_inport f64 beat_time = 0;
+   value_inport bool transport_playing;
+
+   audio_outport f32<4> ui_controls;
+   audio_outport f32<4> ui_motion;
+
+   f32 selectedPitch(f32 pitch_value)
+   {
+      return floor(fmax(-24, fmin(24, pitch_value)) + 0.5);
+   }
+
+   f32 selectedRate(f32 pitch_value)
+   {
+      return pow(2.0, selectedPitch(pitch_value) / 12.0);
+   }
+
+   i32 selectedBars(i32 bars_value)
+   {
+      return fmax(1.0, fmin(5.0, bars_value.f32)).i32;
+   }
+
+   process
+   {
+      f32 rate = selectedRate(pitch);
+      f64 rotations = beat_time * cast(rate, f64) / 16.0;
+      f32 reel_phase = cast(rotations - floor(rotations), f32);
+
+      ui_controls = <(selectedPitch(pitch) + 24.0) / 48.0,
+         (selectedBars(bars).f32 - 1.0) / 4.0,
+         (fmax(5, fmin(100, fade_ms)) - 5.0) / 95.0,
+         fmax(0, fmin(100, mix)) * 0.01>;
+      ui_motion = <reel_phase, transport_playing ? 1.0 : 0.0,
+         0.0, rate * 0.25>;
+   }
+}

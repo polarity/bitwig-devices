@@ -1,0 +1,267 @@
+// Original Prism panel shader.
+//
+// The shader paints only the passive layer: section plates, rules and the
+// read-only probability wheel. Every control is a native widget drawn on top.
+//
+// audioLow    : probability weights as exact 8-bit pairs, low + 256 * high:
+//               (w1|w2, w3|w4, w5|w6, w7|w8)
+// audioMedium : x packed state word
+//                 bits 0-3   visible step within the phrase
+//                 bit  4     transport playing
+//                 bit  5     trigger flash
+//                 bits 6-9   phrase length - 1
+//                 bits 10-13 last played degree (1-8, 0 = rest or none yet)
+//               y tonic pitch class of the host key (0 = C)
+//               z scale id (1 major ... 9 melodic minor, 10 no key, 0 other)
+//
+// The builder substitutes the geometry preamble here.
+
+/* PREAMBLE */
+
+uniform float4 audioLow;
+uniform float4 audioMedium;
+
+const float PI = 3.141592653589793;
+const float TAU = 6.283185307179586;
+
+const float3 BACKGROUND = float3(.072, .068, .084);
+const float3 PLATE = float3(.112, .106, .128);
+const float3 PLATE_EDGE = float3(.200, .190, .225);
+const float3 ACCENT = float3(.94, .50, .22);
+const float3 DIM = float3(.30, .285, .32);
+const float3 TEXT = float3(.86, .83, .88);
+const float SHARP_GLYPH = 20.;
+// Key display: right edge and vertical centre in design units, dot pitch.
+const float KEY_RIGHT = 468.;
+const float KEY_CENTER_Y = 14.;
+const float KEY_DOT = 1.7;
+
+// The pinned Skia RuntimeEffect rejects step() in this shader's context, so
+// the comparison is expressed explicitly.
+float stepUp(float edge, float x) {
+    return x < edge ? 0. : 1.;
+}
+
+float coverage(float distance, float pixel) {
+    return 1. - smoothstep(-pixel * .7, pixel * .7, distance);
+}
+
+float segmentDistance(float2 p, float2 a, float2 b) {
+    float2 direction = b - a;
+    return length(p - a - direction * clamp(dot(p - a, direction) /
+        max(dot(direction, direction), .0001), 0., 1.));
+}
+
+float roundedBox(float2 p, float2 center, float2 size, float radius) {
+    float2 q = abs(p - center) - size + radius;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - radius;
+}
+
+float field(float word, float divisor, float range) {
+    return mod(floor(word / divisor), range);
+}
+
+float weightAt(float index) {
+    float lane = floor(index / 2.);
+    float pair = audioLow.w;
+    if (lane < .5) pair = audioLow.x;
+    else if (lane < 1.5) pair = audioLow.y;
+    else if (lane < 2.5) pair = audioLow.z;
+    float high = floor(pair / 256.);
+    float value = (index - 2. * lane) < .5 ? pair - 256. * high : high;
+    return clamp(value / 255., 0., 1.);
+}
+
+// Generated 5x7 dot glyphs: rows 0-3 in x, rows 4-6 in y (5 bits per row).
+float2 glyphRows(float id) {
+    if (id < 0.5) return float2(0., 0.); // ' '
+    if (id < 1.5) return float2(476735., 17969.); // 'A'
+    if (id < 2.5) return float2(1001022., 17982.); // 'B'
+    if (id < 3.5) return float2(476688., 16942.); // 'C'
+    if (id < 4.5) return float2(1001009., 17982.); // 'D'
+    if (id < 5.5) return float2(1032734., 16927.); // 'E'
+    if (id < 6.5) return float2(1032734., 16912.); // 'F'
+    if (id < 7.5) return float2(476695., 17967.); // 'G'
+    if (id < 8.5) return float2(575039., 17969.); // 'H'
+    if (id < 9.5) return float2(462980., 4238.); // 'I'
+    if (id < 10.5) return float2(576152., 21073.); // 'K'
+    if (id < 11.5) return float2(541200., 16927.); // 'L'
+    if (id < 12.5) return float2(585397., 17969.); // 'M'
+    if (id < 13.5) return float2(575285., 20017.); // 'N'
+    if (id < 14.5) return float2(476721., 17966.); // 'O'
+    if (id < 15.5) return float2(1001022., 16912.); // 'P'
+    if (id < 16.5) return float2(1001022., 21073.); // 'R'
+    if (id < 17.5) return float2(231490., 2636.); // 'J'
+    if (id < 18.5) return float2(574788., 10801.); // 'X'
+    if (id < 19.5) return float2(574788., 4228.); // 'Y'
+    if (id < 20.5) return float2(338922., 32074.); // '#'
+    return float2(0., 0.);
+}
+
+// Scale name glyph ids, four 5-bit ids per float, and the name length.
+float4 scaleWord(float id) {
+    if (id < 0.5) return float4(0., 0., 0., 0.); // (none)
+    if (id < 1.5) return float4(476204., 16., 0., 5.); // MAJOR
+    if (id < 2.5) return float4(472364., 16., 0., 5.); // MINOR
+    if (id < 3.5) return float4(311748., 417., 0., 6.); // DORIAN
+    if (id < 4.5) return float4(639247., 427303., 0., 8.); // PHRYGIAN
+    if (id < 5.5) return float4(299627., 417., 0., 6.); // LYDIAN
+    if (id < 6.5) return float4(477484., 299627., 417., 10.); // MIXOLYDIAN
+    if (id < 7.5) return float4(527819., 13353., 0., 7.); // LOCRIAN
+    if (id < 8.5) return float4(409640., 435584., 526., 10.); // HARM MINOR
+    if (id < 9.5) return float4(11436., 472364., 16., 9.); // MEL MINOR
+    if (id < 10.5) return float4(328141., 613., 0., 6.); // NO KEY
+    return float4(0., 0., 0., 0.);
+}
+
+// Tonic letter glyph id and whether it carries a sharp.
+float2 tonicGlyph(float tonic) {
+    if (tonic < 0.5) return float2(3., 0.); // C
+    if (tonic < 1.5) return float2(3., 1.); // C#
+    if (tonic < 2.5) return float2(4., 0.); // D
+    if (tonic < 3.5) return float2(4., 1.); // D#
+    if (tonic < 4.5) return float2(5., 0.); // E
+    if (tonic < 5.5) return float2(6., 0.); // F
+    if (tonic < 6.5) return float2(6., 1.); // F#
+    if (tonic < 7.5) return float2(7., 0.); // G
+    if (tonic < 8.5) return float2(7., 1.); // G#
+    if (tonic < 9.5) return float2(1., 0.); // A
+    if (tonic < 10.5) return float2(1., 1.); // A#
+    if (tonic < 11.5) return float2(2., 0.); // B
+    return float2(0., 0.);
+}
+
+// Key name, e.g. "D# MINOR", right-aligned in the header as a dot matrix.
+float3 paintKey(float3 color, float2 p, float pixel) {
+    float tonic = floor(audioMedium.y + .5);
+    float scale = floor(audioMedium.z + .5);
+    float4 word = scaleWord(scale);
+    float noKey = scale > 9.5 ? 1. : 0.;
+    float2 tonicId = tonicGlyph(tonic);
+    float tonicLength = noKey > .5 ? 0. : 1. + tonicId.y;
+    float gap = (noKey < .5 && word.w > .5) ? 1. : 0.;
+    float total = tonicLength + gap + word.w;
+    float2 origin = float2(KEY_RIGHT - (total * 6. - 1.) * KEY_DOT, KEY_CENTER_Y - 3.5 * KEY_DOT);
+    float2 local = (p - origin) / KEY_DOT;
+    if (local.x < -1. || local.y < -1. || local.y > 8. || local.x > total * 6.) return color;
+    float charIndex = clamp(floor(local.x / 6.), 0., max(total - 1., 0.));
+    float column = clamp(floor(local.x - charIndex * 6.), 0., 4.);
+    float row = clamp(floor(local.y), 0., 6.);
+    float id = 0.;
+    float isTonic = 0.;
+    if (charIndex < tonicLength) {
+        id = charIndex < .5 ? tonicId.x : SHARP_GLYPH;
+        isTonic = 1.;
+    } else if (charIndex >= tonicLength + gap) {
+        float k = charIndex - tonicLength - gap;
+        float lane = floor(k / 4.);
+        float bundle = lane < .5 ? word.x : (lane < 1.5 ? word.y : word.z);
+        id = mod(floor(bundle / exp2(5. * (k - 4. * lane))), 32.);
+    }
+    float2 rows = glyphRows(id);
+    float rowBits = row < 3.5 ? mod(floor(rows.x / exp2(5. * (3. - row))), 32.)
+                              : mod(floor(rows.y / exp2(5. * (6. - row))), 32.);
+    float lit = mod(floor(rowBits / exp2(4. - column)), 2.);
+    float2 dotCenter = float2(charIndex * 6. + column + .5, row + .5);
+    float d = length(local - dotCenter) * KEY_DOT - KEY_DOT * .42;
+    float3 ink = mix(TEXT, ACCENT, isTonic);
+    return mix(color, ink, coverage(d, pixel) * lit);
+}
+
+// Plate given by its top-left and bottom-right corner in design units.
+float3 plate(float3 color, float2 p, float pixel, float2 a, float2 b) {
+    float2 center = (a + b) * .5;
+    float2 size = (b - a) * .5;
+    float d = roundedBox(p, center, size, 6.);
+    color = mix(color, PLATE, coverage(d, pixel));
+    return mix(color, PLATE_EDGE, coverage(abs(d) - .6, pixel));
+}
+
+float3 rule(float3 color, float2 p, float pixel, float2 a, float2 b) {
+    return mix(color, PLATE_EDGE, coverage(segmentDistance(p, a, b) - .5, pixel));
+}
+
+// Clockwise angle from 12 o'clock, wrapped into 0..TAU.
+float clockAngle(float2 q) {
+    float angle = atan(q.x, -q.y);
+    return angle - TAU * floor(angle / TAU);
+}
+
+float3 paintWheel(float3 color, float2 p, float pixel) {
+    float2 q = p - WHEEL_CENTER;
+    float radius = length(q);
+    if (radius > WHEEL_RADIUS + 8.) return color;
+    float angle = clockAngle(q);
+
+    float word = audioMedium.x;
+    float visibleStep = field(word, 1., 16.);
+    float playing = field(word, 16., 2.);
+    float flash = field(word, 32., 2.);
+    float phraseLength = field(word, 64., 16.) + 1.;
+    float degree = field(word, 1024., 16.) - 1.;
+
+    float ringInner = WHEEL_RADIUS * .40;
+    float ringOuter = WHEEL_RADIUS * .86;
+
+    // Degree wedges: one per weight, clockwise from the root at the top. The
+    // wedge length follows the weight; the last rolled degree lights up.
+    float sector = TAU / 8.;
+    float index = floor(mod(angle + sector * .5, TAU) / sector);
+    float centerAngle = index * sector;
+    float offset = abs(mod(angle - centerAngle + PI, TAU) - PI);
+    float weight = weightAt(index);
+    float gap = 2.2 / max(radius, 1.);
+    float inside = stepUp(offset, sector * .5 - gap);
+    float wedgeOuter = ringInner + 3. + (ringOuter - ringInner - 3.) * weight;
+    float track = coverage(radius - ringOuter, pixel) * coverage(ringInner - radius, pixel) * inside;
+    color = mix(color, float3(.150, .142, .170), track);
+    float wedge = coverage(radius - wedgeOuter, pixel) * coverage(ringInner - radius, pixel) * inside;
+    float isCurrent = (abs(index - degree) < .5) ? 1. : 0.;
+    float3 wedgeColor = mix(ACCENT * (.35 + .45 * weight), float3(1., .80, .52),
+        isCurrent * (.55 + .45 * flash));
+    color = mix(color, wedgeColor, wedge);
+
+    // Step ring: one dot per phrase step, the play head is the bright one.
+    float stepSector = TAU / phraseLength;
+    float stepIndex = floor(mod(angle + stepSector * .5, TAU) / stepSector);
+    float stepAngle = stepIndex * stepSector;
+    float2 dotCenter = WHEEL_CENTER + (WHEEL_RADIUS + 1.5) * float2(sin(stepAngle), -cos(stepAngle));
+    float isHead = (abs(stepIndex - visibleStep) < .5) ? 1. : 0.;
+    float dotRadius = 1.6 + 1.2 * isHead;
+    float stepDot = coverage(length(p - dotCenter) - dotRadius, pixel);
+    float3 dotColor = mix(DIM, mix(float3(.62, .58, .55), ACCENT, playing), isHead);
+    color = mix(color, dotColor, stepDot);
+
+    // Hub: dark disc under the native regenerate button. Its rim pulses with
+    // the trigger while the transport plays.
+    float hubRadius = ringInner - 3.;
+    color = mix(color, float3(.052, .049, .062), coverage(radius - hubRadius, pixel));
+    float3 rim = mix(PLATE_EDGE, ACCENT, playing * flash);
+    color = mix(color, rim, coverage(abs(radius - hubRadius) - .8, pixel));
+    return color;
+}
+
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy * DESIGN_SIZE;
+    float pixel = max(DESIGN_SIZE.x / iResolution.x, DESIGN_SIZE.y / iResolution.y);
+    float3 color = BACKGROUND;
+
+    // Header rule.
+    color = rule(color, p, pixel, float2(8., 25.), float2(DESIGN_SIZE.x - 8., 25.));
+    // Degrees, wheel, lower knob row and the chooser column (grid units x4).
+    color = plate(color, p, pixel, float2(8., 30.), float2(180., 144.));
+    color = plate(color, p, pixel, float2(186., 30.), float2(348., 144.));
+    color = plate(color, p, pixel, float2(8., 146.), float2(348., 208.));
+    color = plate(color, p, pixel, float2(354., 30.), float2(472., 208.));
+    // Dividers between the knob groups and between the chooser groups.
+    for (int group = 1; group < 4; group++) {
+        float x = 12. + float(group) * 84. - 6.;
+        color = rule(color, p, pixel, float2(x, 152.), float2(x, 202.));
+    }
+    color = rule(color, p, pixel, float2(362., 92.), float2(464., 92.));
+    color = rule(color, p, pixel, float2(362., 124.), float2(464., 124.));
+
+    color = paintWheel(color, p, pixel);
+    color = paintKey(color, p, pixel);
+    return half4(color, 1.);
+}

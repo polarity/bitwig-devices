@@ -1,0 +1,290 @@
+component Spurlauf
+{
+    audio_inport f32<2> input_lr;
+    value_inport i32 mode = 0;
+    audio_inport f32 a_start = 0;
+    audio_inport f32 a_end = 100;
+    audio_inport f32 a_speed = 1;
+    audio_inport f32 a_level = 25;
+    audio_inport f32 a_pitch = 0;
+    audio_inport f32 a_stretch = 0;
+    audio_inport f32 a_grain = 80;
+
+    audio_inport f32 b_start = 0;
+    audio_inport f32 b_end = 100;
+    audio_inport f32 b_speed = 1;
+    audio_inport f32 b_level = 25;
+    audio_inport f32 b_pitch = 0;
+    audio_inport f32 b_stretch = 0;
+    audio_inport f32 b_grain = 80;
+
+    audio_inport f32 c_start = 0;
+    audio_inport f32 c_end = 100;
+    audio_inport f32 c_speed = 1;
+    audio_inport f32 c_level = 25;
+    audio_inport f32 c_pitch = 0;
+    audio_inport f32 c_stretch = 0;
+    audio_inport f32 c_grain = 80;
+
+    audio_inport f32 d_start = 0;
+    audio_inport f32 d_end = 100;
+    audio_inport f32 d_speed = 1;
+    audio_inport f32 d_level = 25;
+    audio_inport f32 d_pitch = 0;
+    audio_inport f32 d_stretch = 0;
+    audio_inport f32 d_grain = 80;
+    value_inport i32 a_direction = 0;
+    value_inport i32 a_engine = 0;
+    value_inport i32 b_direction = 0;
+    value_inport i32 b_engine = 0;
+    value_inport i32 c_direction = 0;
+    value_inport i32 c_engine = 0;
+    value_inport i32 d_direction = 0;
+    value_inport i32 d_engine = 0;
+    audio_inport f32<4> mix_controls;
+    audio_outport f32<2> output_lr;
+    audio_outport f32<4> lanes;
+    audio_outport f32<4> overview;
+
+    const i32 CAPACITY = 16 * EC.samplerate;
+    f32<2>[CAPACITY] take;
+    i32 length = 0;
+    i32 previous_mode = -1;
+    i32 runtime_magic = 0;
+    f64[4] position;
+    f32[4] rate;
+    f32[4] gain;
+    f32[4] pan_state;
+    f32[4] fade_state;
+    i32[4] last_direction;
+    f32[4] grain_phase;
+    f64[4] anchor_a;
+    f64[4] anchor_b;
+    f32[4] lane_word;
+    f32[512] peaks;
+    f32[512] trace;
+    f32<2> last_output;
+    f32<2> transition_from;
+    f32 transition = 0;
+
+    f32 bounded(f32 value, f32 low, f32 high)
+    {
+        return fmin(high, fmax(low, value));
+    }
+
+    i32 indexInRange(i32 x, i32 low, i32 high)
+    {
+        return x < low ? low : (x > high ? high : x);
+    }
+
+    f64 wrap(f64 x, f64 size)
+    {
+        return x - floor(x / size) * size;
+    }
+
+    f32<2> readFrame(i32 first, i32 count, f64 offset, bool bounce)
+    {
+        f64 x = wrap(offset, count.f64);
+        if (bounce && count > 1)
+        {
+            f64 span = (count - 1).f64;
+            x = wrap(offset, span * 2.0);
+            if (x > span) x = span * 2.0 - x;
+        }
+        i32 a = indexInRange(x.i32, 0, count - 1);
+        i32 b = a + 1;
+        if (b >= count) b = 0;
+        return take[first + a] + (take[first + b] - take[first + a]) * (x - a.f64).f32;
+    }
+
+    f32<2> head(i32 id, f32 lo, f32 hi, f32 speed, f32 level, f32 pitch, f32 stretch, f32 grain, f32 pan, f32 fade, i32 direction, i32 engine, bool reset)
+    {
+        i32 first = indexInRange((lo * 0.01 * length.f32).i32, 0, length - 1);
+        i32 end = indexInRange((hi * 0.01 * length.f32).i32, first + 1, length);
+        i32 count = end - first;
+        f32 smoothing = 1.0 / (0.004 * EC.samplerate.f32);
+        i32 travel = indexInRange(direction, 0, 2);
+        f32 target_rate = bounded(speed, -4, 4);
+        if (travel == 1) target_rate = -target_rate;
+        f64 span = fmax(1.0, (count - 1).f64);
+        if (!reset && travel != last_direction[id])
+        {
+            if (last_direction[id] == 2)
+            {
+                f64 phase = wrap(position[id], span * 2.0);
+                position[id] = phase <= span ? phase : span * 2.0 - phase;
+            }
+            anchor_a[id] = position[id];
+            anchor_b[id] = position[id];
+            grain_phase[id] = 0;
+        }
+        last_direction[id] = travel;
+        if (reset)
+        {
+            position[id] = target_rate < 0 ? (count - 1).f64 : 0.0;
+            anchor_a[id] = position[id];
+            anchor_b[id] = position[id];
+            grain_phase[id] = 0;
+            gain[id] = 0;
+            rate[id] = target_rate;
+            pan_state[id] = bounded(pan, -100, 100) * 0.01;
+            fade_state[id] = bounded(fade, 0, 50) * 0.01;
+        }
+        rate[id] += (target_rate - rate[id]) * smoothing;
+        gain[id] += (bounded(level, 0, 100) * 0.01 - gain[id]) * smoothing;
+        pan_state[id] += (bounded(pan, -100, 100) * 0.01 - pan_state[id]) * smoothing;
+        fade_state[id] += (bounded(fade, 0, 50) * 0.01 - fade_state[id]) * smoothing;
+        f64 phase = wrap(position[id], span * 2.0);
+        bool returning = travel == 2 && phase > span;
+        f64 pos = travel == 2 ? (returning ? span * 2.0 - phase : phase) : wrap(position[id], count.f64);
+        f32 ratio = pow(2.0, bounded(pitch, -48, 48) / 12.0);
+        f32 step = rate[id] * ratio;
+        f32<2> signal;
+        if (engine == 1)
+        {
+            f32 window = bounded(grain, 5, 500) * 0.001 * EC.samplerate.f32;
+            f32 phase = grain_phase[id];
+            f32 other = phase < 0.5 ? phase + 0.5 : phase - 0.5;
+            f32 read_rate = (returning ? -rate[id] : rate[id]) < 0 ? -ratio : ratio;
+            f32 weight = 0.5 - 0.5 * cos(6.2831853 * phase);
+            signal = readFrame(first, count, anchor_a[id] + (phase * window * read_rate).f64, travel == 2) * weight
+                   + readFrame(first, count, anchor_b[id] + (other * window * read_rate).f64, travel == 2) * (1.0 - weight);
+            f32 next = phase + 1.0 / window;
+            if (phase < 0.5 && next >= 0.5) anchor_b[id] = pos;
+            if (next >= 1) { next -= 1; anchor_a[id] = pos; }
+            grain_phase[id] = next;
+            step = rate[id] / bounded(stretch, 0.5, 16);
+        }
+        else
+        {
+            signal = readFrame(first, count, pos, travel == 2);
+            anchor_a[id] = pos;
+            anchor_b[id] = pos;
+        }
+        position[id] = travel == 2 ? wrap(phase + step.f64, span * 2.0) : wrap(pos + step.f64, count.f64);
+        f32 fade_frames = fade_state[id] * count.f32;
+        f32 edge_gain = fade_frames > 0.0001 ? bounded(fmin(pos.f32, span.f32 - pos.f32) / fade_frames, 0, 1) : 1.0;
+        signal *= (0.5 - 0.5 * cos(3.14159265 * edge_gain));
+        signal[0] *= fmin(1.0, 1.0 - pan_state[id]);
+        signal[1] *= fmin(1.0, 1.0 + pan_state[id]);
+        lane_word[id] = floor(255.0 * first.f32 / length.f32) + 256.0 * floor(255.0 * end.f32 / length.f32)
+                      + 65536.0 * floor(255.0 * (first.f32 + pos.f32) / length.f32);
+        return signal * gain[id];
+    }
+
+    f32<4> peak_packet;
+    i32 peak_width = 1;
+
+    i32 packet_index = 32;
+
+    f32 idleRegion(f32 previous, f32 start, f32 end)
+    {
+        f32 first = bounded(start, 0, 99.999);
+        f32 last = bounded(end, first + 0.001, 100);
+        return floor(first * 2.55) + 256.0 * floor(last * 2.55)
+            + 65536.0 * floor(previous / 65536.0);
+    }
+
+    // Six four-bit samples fit exactly in a float mantissa. Each tile includes
+    // its right neighbour so interpolation stays continuous across tile edges.
+    f32 packSix(i32 column, bool signed_trace)
+    {
+        f32 word = 0;
+        for (i32 k = 5; k >= 0; k--)
+        {
+            i32 x = indexInRange(column + k, 0, 255);
+            i32 bin = indexInRange(((x.f64 + 0.5) * length.f64 / (256.0 * peak_width.f64)).i32, 0, 511);
+            i32 first = indexInRange((x.f64 * length.f64 / (256.0 * peak_width.f64)).i32, 0, 511);
+            i32 last = indexInRange((ceil((x + 1).f64 * length.f64 / (256.0 * peak_width.f64)) - 1.0).i32, 0, 511);
+            f32 digit = floor(sqrt(fmax(peaks[first], fmax(peaks[bin], peaks[last]))) * 15.0 + 0.5);
+            if (signed_trace)
+                digit = floor(bounded(trace[bin], -1, 1) * 7.0 + 7.5);
+            word = word * 16.0 + digit;
+        }
+        return word;
+    }
+    process
+    {
+        if (runtime_magic != 738431 || length < 0 || length > CAPACITY || peak_width < 1 || peak_width > CAPACITY)
+        {
+            length = 0;
+            peak_width = 1;
+            previous_mode = -1;
+            runtime_magic = 738431;
+            last_output = <0.0, 0.0>;
+            peak_packet = <0.0, 0.0, 0.0, 0.0>;
+            for (i32 k = 0; k < 512; k++) { peaks[k] = 0; trace[k] = 0; }
+            for (i32 k = 0; k < 4; k++) lane_word[k] = 0;
+        }
+        bool changed = mode != previous_mode;
+        if (changed)
+        {
+            transition_from = last_output;
+            transition = 1;
+        }
+        f32<2> signal = input_lr;
+        if (mode == 1)
+        {
+            if (changed)
+            {
+                length = 0;
+                peak_width = 1;
+                for (i32 k = 0; k < 512; k++) { peaks[k] = 0; trace[k] = 0; }
+                for (i32 k = 0; k < 4; k++) lane_word[k] = 0;
+            }
+            if (length < CAPACITY)
+            {
+                if (length >= 512 * peak_width)
+                {
+                    for (i32 k = 0; k < 256; k++) { peaks[k] = fmax(peaks[2*k], peaks[2*k+1]); trace[k] = trace[2*k+1]; }
+                    for (i32 k = 256; k < 512; k++) { peaks[k] = 0; trace[k] = 0; }
+                    peak_width *= 2;
+                }
+                i32 bin = length / peak_width;
+                peaks[bin] = fmax(peaks[bin], fmin(1, fmax(fabs(input_lr[0]), fabs(input_lr[1]))));
+                trace[bin] = fabs(input_lr[0]) >= fabs(input_lr[1]) ? input_lr[0] : input_lr[1];
+                take[length] = input_lr;
+                length++;
+            }
+        }
+        if (mode == 2)
+        {
+            signal = <0.0, 0.0>;
+            if (length > 0)
+            {
+                signal += head(0, a_start, a_end, a_speed, a_level, a_pitch, a_stretch, a_grain, (mix_controls[0] - floor(mix_controls[0] / 2048.0) * 2048.0) * 0.1 - 100.0, floor(mix_controls[0] / 2048.0) * 0.1, a_direction, a_engine, changed);
+                signal += head(1, b_start, b_end, b_speed, b_level, b_pitch, b_stretch, b_grain, (mix_controls[1] - floor(mix_controls[1] / 2048.0) * 2048.0) * 0.1 - 100.0, floor(mix_controls[1] / 2048.0) * 0.1, b_direction, b_engine, changed);
+                signal += head(2, c_start, c_end, c_speed, c_level, c_pitch, c_stretch, c_grain, (mix_controls[2] - floor(mix_controls[2] / 2048.0) * 2048.0) * 0.1 - 100.0, floor(mix_controls[2] / 2048.0) * 0.1, c_direction, c_engine, changed);
+                signal += head(3, d_start, d_end, d_speed, d_level, d_pitch, d_stretch, d_grain, (mix_controls[3] - floor(mix_controls[3] / 2048.0) * 2048.0) * 0.1 - 100.0, floor(mix_controls[3] / 2048.0) * 0.1, d_direction, d_engine, changed);
+            }
+        }
+        previous_mode = mode;
+        transition = fmax(0, transition - 1.0 / (0.003 * EC.samplerate.f32));
+        last_output = signal * (1.0 - transition) + transition_from * transition;
+        output_lr = last_output;
+        if (mode != 2 || length == 0)
+        {
+            lane_word[0] = idleRegion(lane_word[0], a_start, a_end);
+            lane_word[1] = idleRegion(lane_word[1], b_start, b_end);
+            lane_word[2] = idleRegion(lane_word[2], c_start, c_end);
+            lane_word[3] = idleRegion(lane_word[3], d_start, d_end);
+        }
+        lanes = <lane_word[0], lane_word[1], lane_word[2], lane_word[3]>;
+        if (mode == 1)
+        {
+            // The heads are idle during capture. Use their display packet for fill.
+            lanes = < -1.0 - length.f32 / CAPACITY.f32, 0.0, 0.0, 0.0 >;
+        }
+        if (changed || (mode == 1 && length % 512 == 0 && length < CAPACITY))
+            packet_index = 0;
+        if (packet_index < 32)
+        {
+            i32 column = (packet_index / 2) * 16;
+            bool signed_trace = packet_index % 2 != 0;
+            peak_packet = <packet_index.f32, packSix(column, signed_trace),
+                packSix(column + 6, signed_trace), packSix(column + 12, signed_trace)>;
+            packet_index++;
+        }
+        overview = peak_packet;
+    }
+}

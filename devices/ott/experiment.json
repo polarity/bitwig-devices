@@ -1,0 +1,24 @@
+{
+  "id": "polarity.ott",
+  "surface": "device",
+  "status": "live-tested",
+  "current": {
+    "asOf": "2026-11-11",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.3",
+      "platforms": [
+        "windows-x86_64",
+        "macos-arm64"
+      ]
+    },
+    "builder": "build.py",
+    "output": "build/windows-6.1.3/OTT.bwdevice",
+    "preflightProfile": "bitwig-6.1.3-hybrid",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.3",
+      "artifactSha256": "24aac8046b4251b7aa97bd6284c65b62a944c7d7e1601e5b45eeb8248fad2c77"
+    }
+  }
+}

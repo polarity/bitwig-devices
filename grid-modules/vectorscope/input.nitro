@@ -1,0 +1,30 @@
+component VectorscopeInput
+{
+    audio_inport f32<2>[4] horizontal;
+    audio_inport f32<2>[4] vertical;
+    audio_inport f32<2>[4] hue;
+    audio_inport f32 blur_time = 0.0;
+    value_inport bool stereo_input = false;
+    value_inport bool stretch = false;
+    audio_outport f32<2>[4] thru;
+    audio_outport f32<4> display;
+    audio_outport f32<4> blur_display;
+
+    f32<2> axes(f32<2> x, f32<2> y, bool stereo)
+    {
+        return <x[0], stereo ? x[1] : y[0]>;
+    }
+
+    process
+    {
+        for (i32 i = 0; i < 4; i++)
+        {
+            thru[i] = axes(horizontal[i], vertical[i], stereo_input);
+        }
+        f32<2> point = axes(horizontal[0], vertical[0], stereo_input);
+        f32<2> color = hue[0];
+        f32 appearance = fmin(1.0, fmax(0.0, color[0])) + (stretch ? 2.0 : 0.0);
+        display = <point[0], point[1], appearance, 0.0>;
+        blur_display = <point[0], point[1], appearance, fmin(10.0, fmax(0.0, blur_time))>;
+    }
+}

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.key-quantizer",
+  "name": "Key Quantizer",
+  "surface": "modulator",
+  "target": {"bitwigVersion": "6.1.7", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "2ada2a61-a4b9-5bb0-981c-eb96d0602828",
+    "creator": "Polarity",
+    "category": "Math"
+  },
+  "presentation": {
+    "type": "modulator",
+    "description": "Centers per-voice bipolar modulation on the global project tonic or a manual root, then quantizes it to the chosen scale. Map the output by 60 semitones with the target centered on C3.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {"nitro": ["key_quantizer.nitro"]},
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/build.py", "--output", "{output}", "--compiler-inputs", "{compilerInputs}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.7/Key Quantizer.bwmodulator",
+    "libraryPath": "My Modulators/Key Quantizer.bwmodulator"
+  },
+  "preflight": {
+    "profile": "source-document",
+    "requirePolyphonic": true,
+    "dspTest": "test_key_quantizer.py",
+    "recallSafety": {
+      "canary": "state_magic",
+      "arrays": [
+        {"name": "down", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (dirty) update_scale()"]},
+        {"name": "up", "initialization": "write-before-read", "requiredBeforeFirstAccess": ["if (dirty) update_scale()"]}
+      ]
+    }
+  }
+}

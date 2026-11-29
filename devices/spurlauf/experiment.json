@@ -1,0 +1,23 @@
+{
+  "id": "spurlauf",
+  "surface": "device",
+  "status": "offline-verified recording-first candidate",
+  "current": {
+    "asOf": "2026-11-29",
+    "manifest": "bitwig-project.json",
+    "target": {
+      "bitwigVersion": "6.1.7",
+      "platforms": [
+        "windows-x86_64"
+      ]
+    },
+    "builder": "build.py",
+    "output": "build/windows-6.1.7/Spurlauf.bwdevice",
+    "preflightProfile": "source-document",
+    "offlineGate": {
+      "result": "pass",
+      "profileId": "windows-x86_64-bitwig-6.1.7",
+      "artifactSha256": "9e1a62f52b38c11c10f631101b7a14bf9ae9523fe0c1deb3b41393826390abec"
+    }
+  }
+}

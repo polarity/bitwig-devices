@@ -1,0 +1,76 @@
+uniform float4 audioLow;
+uniform float4 audioMedium;
+uniform float4 audioHigh;
+
+float lane(float4 word, int index) {
+    if (index == 0) return word.x;
+    if (index == 1) return word.y;
+    if (index == 2) return word.z;
+    return word.w;
+}
+
+float wordAt(int index) {
+    if (index < 4) return lane(audioLow, index);
+    if (index < 8) return lane(audioMedium, index - 4);
+    return lane(audioHigh, index - 8);
+}
+
+float pointAt(int index) {
+    int word = index / 2;
+    float encoded = wordAt(word);
+    float older = floor(encoded / 4096.);
+    return index == word * 2 ? encoded - 4096. * older : older;
+}
+
+float2 decode(float point) {
+    float y = floor(point / 64.);
+    return float2(point - 64. * y - 32., 32. - y) / 31.;
+}
+
+float segmentDistance(float2 p, float2 a, float2 b) {
+    float2 edge = b - a;
+    float2 offset = p - a;
+    float position = clamp(dot(offset, edge) / max(dot(edge, edge), .0001), 0., 1.);
+    return length(offset - edge * position);
+}
+
+float2 emission(float distance, float intensity) {
+    return intensity * (1. - smoothstep(float2(.42, .6), float2(1.50, 5.2), float2(distance)));
+}
+
+half4 main(float2 fragCoord) {
+    float2 size = max(iResolution.xy, float2(1.));
+    bool stretch = audioHigh.w >= 2.;
+    float2 span = stretch ? size : float2(min(size.x, size.y));
+    float2 p = fragCoord - .5 * size;
+    float2 light = float2(0.);
+    float code = pointAt(0);
+    float2 scale = max(.5 * span - 4., float2(1.));
+    if (code > 0.) {
+        float2 start = decode(code) * scale;
+        float2 before = start;
+        light = emission(length(p - start), 1.);
+        code = pointAt(1);
+        for (int i = 1; i < 22; i++) {
+            if (code == 0.) break;
+            float2 end = decode(code) * scale;
+            code = i < 21 ? pointAt(i + 1) : 0.;
+            float2 after = code > 0. ? decode(code) * scale : end;
+            // Use the cubic midpoint to round the trace while keeping each
+            // subsegment within the two captured endpoints' coordinate range.
+            float2 midpoint = clamp((9. * (start + end) - (before + after)) / 16.,
+                                    min(start, end), max(start, end));
+            float distance = min(segmentDistance(p, start, midpoint), segmentDistance(p, midpoint, end));
+            light = max(light, emission(distance, mix(1., .09, float(i) / 21.)));
+            before = start;
+            start = end;
+        }
+    }
+    // Begin the hue wheel at green so an unpatched input is the CRT color.
+    float phase = audioHigh.w - (stretch ? 2. : 0.) + 1. / 3.;
+    float3 wheel = clamp(abs(fract(phase + float3(0., 2. / 3., 1. / 3.)) * 6. - 3.) - 1., 0., 1.);
+    float3 phosphor = mix(float3(.16), wheel, .84);
+    float alpha = min(1., light.x + .32 * light.y);
+    float3 color = phosphor * (.32 * light.y + .53 * light.x) + float3(.43, .47, .43) * light.x;
+    return half4(half3(min(color, alpha)), half(alpha));
+}

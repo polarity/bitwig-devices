@@ -1,0 +1,136 @@
+// Input -1..1 spans +/-60 semitones around the selected tonic.
+// Output remains C3-relative so mapping by 60 semitones includes the tonic offset.
+import "keysig";
+
+component key_quantizer
+{
+   KeySignature ksig;
+   bool dirty = true;
+   i32 active_mask = 4095;
+   i32 center_semitones = 0;
+   i32 state_magic = 0;
+   i32[12] down;
+   i32[12] up;
+
+   audio_inport f32 input = 0.0;
+   value_inport i32 scale = 0 { dirty = true; }
+   value_inport i32 root = 0 { dirty = true; }
+   value_inport i32 ksig_hash = 0
+   {
+      ksig.setFromHash(ksig_hash);
+      dirty = true;
+   }
+   value_inport bool note0 = true { dirty = true; }
+   value_inport bool note1 = false { dirty = true; }
+   value_inport bool note2 = true { dirty = true; }
+   value_inport bool note3 = false { dirty = true; }
+   value_inport bool note4 = true { dirty = true; }
+   value_inport bool note5 = true { dirty = true; }
+   value_inport bool note6 = false { dirty = true; }
+   value_inport bool note7 = true { dirty = true; }
+   value_inport bool note8 = false { dirty = true; }
+   value_inport bool note9 = true { dirty = true; }
+   value_inport bool note10 = false { dirty = true; }
+   value_inport bool note11 = true { dirty = true; }
+   audio_outport f32 out;
+
+   i32 preset_mask()
+   {
+      if (scale == 2) return 2741;
+      if (scale == 3) return 1709;
+      if (scale == 4) return 1451;
+      if (scale == 5) return 2773;
+      if (scale == 6) return 1717;
+      if (scale == 7) return 1453;
+      if (scale == 8) return 1387;
+      if (scale == 9) return 2477;
+      if (scale == 10) return 2733;
+      if (scale == 11) return 661;
+      if (scale == 12) return 1193;
+      if (scale == 13) return 1257;
+      return 4095;
+   }
+
+   i32 custom_mask()
+   {
+      i32 mask = 0;
+      if (note0) mask = mask | 1;
+      if (note1) mask = mask | 2;
+      if (note2) mask = mask | 4;
+      if (note3) mask = mask | 8;
+      if (note4) mask = mask | 16;
+      if (note5) mask = mask | 32;
+      if (note6) mask = mask | 64;
+      if (note7) mask = mask | 128;
+      if (note8) mask = mask | 256;
+      if (note9) mask = mask | 512;
+      if (note10) mask = mask | 1024;
+      if (note11) mask = mask | 2048;
+      return mask;
+   }
+
+   void update_scale()
+   {
+      i32 mask = preset_mask();
+      i32 tonic = root % 12;
+      if (scale == 0) tonic = cast(ksig._rootKey, i32) % 12;
+      active_mask = 0;
+      if (tonic < 0) tonic = tonic + 12;
+      center_semitones = tonic;
+      if (scale == 14) mask = custom_mask();
+      for (i32 pitch = 0; pitch < 12; ++pitch)
+      {
+         if (scale == 0)
+         {
+            // Test membership only; nearest-note/tie policy belongs to this DSP.
+            i16 key = cast(60 + pitch, i16);
+            if (ksig.smartQuantize(key, true) == key)
+               active_mask = active_mask | (1 << pitch);
+         }
+         else if ((mask & (1 << pitch)) != 0)
+            active_mask = active_mask | (1 << ((pitch + tonic) % 12));
+      }
+      // Missing project scale or empty Custom means chromatic, never silence.
+      if (active_mask == 0) active_mask = 4095;
+      for (i32 pitch = 0; pitch < 12; ++pitch)
+      {
+         down[pitch] = 0;
+         up[pitch] = 0;
+         while ((active_mask & (1 << ((pitch - down[pitch] + 12) % 12))) == 0)
+            down[pitch] = down[pitch] + 1;
+         while ((active_mask & (1 << ((pitch + up[pitch]) % 12))) == 0)
+            up[pitch] = up[pitch] + 1;
+      }
+      dirty = false;
+   }
+
+   process
+   {
+      f32 value = input;
+      f32 pitch = 0.0;
+      i32 base = 0;
+      i32 pc = 0;
+      i32 lower = 0;
+      i32 upper = 0;
+      i32 snapped = 0;
+      if (state_magic != 19713)
+      {
+         dirty = true;
+         state_magic = 19713;
+      }
+      if (dirty) update_scale();
+      // This comparison also rejects NaN and infinity before floor/indexing.
+      if (!(value >= -340282346638528859811704183484516925440.0 && value <= 340282346638528859811704183484516925440.0)) value = 0.0;
+      value = fmin(1.0, fmax(-1.0, value));
+      pitch = value * 60.0 + cast(center_semitones, f32);
+      base = cast(floor(pitch), i32);
+      pc = (base + 120) % 12;
+      lower = base - down[pc];
+      upper = base + 1 + up[(pc + 1) % 12];
+      if (lower < center_semitones - 60) lower = upper;
+      if (upper > center_semitones + 60) upper = lower;
+      snapped = lower;
+      if (cast(upper, f32) - pitch < pitch - cast(lower, f32)) snapped = upper;
+      out = cast(snapped, f32) / 60.0;
+   }
+}

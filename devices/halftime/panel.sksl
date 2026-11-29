@@ -1,0 +1,192 @@
+// Original Halftime tape-reel panel.
+// audioLow: normalized Pitch, snapped Bars, Fade, and Mix.
+// audioMedium: reel phase, transport motion, wet availability, normalized rate.
+uniform float4 audioLow;
+uniform float4 audioMedium;
+
+const float PI = 3.141592653589793;
+const float DIVIDER_Y = 104.;
+
+float segmentDistance(float2 p, float2 a, float2 b) {
+    float2 direction = b - a;
+    return length(p - a - direction * clamp(dot(p - a, direction) /
+        max(dot(direction, direction), .0001), 0., 1.));
+}
+
+float roundedBox(float2 p, float2 center, float2 size, float radius) {
+    float2 q = abs(p - center) - size + radius;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - radius;
+}
+
+float capsule(float2 p, float2 center, float angle, float halfLength, float radius) {
+    float sine = sin(angle);
+    float cosine = cos(angle);
+    float2 q = p - center;
+    float2 local = float2(cosine * q.x + sine * q.y,
+                          -sine * q.x + cosine * q.y);
+    local.x -= clamp(local.x, -halfLength, halfLength);
+    return length(local) - radius;
+}
+
+float coverage(float distance, float pixel) {
+    return 1. - smoothstep(-pixel * .65, pixel * .65, distance);
+}
+
+float2 retroRows(float4 top, float3 bottom) {
+    // Seven explicit five-bit rows, top to bottom; bit 16 is the left pixel.
+    return float2(dot(top, float4(1., 32., 1024., 32768.)),
+                  dot(bottom, float3(1., 32., 1024.)));
+}
+
+float2 retroGlyph(int glyph) {
+    if (glyph == 0) return retroRows(float4(17.,17.,17.,31.), float3(17.,17.,17.)); // H
+    if (glyph == 1) return retroRows(float4(14.,17.,17.,31.), float3(17.,17.,17.)); // A
+    if (glyph == 2) return retroRows(float4(16.,16.,16.,16.), float3(16.,16.,31.)); // L
+    if (glyph == 3) return retroRows(float4(31.,16.,16.,30.), float3(16.,16.,16.)); // F
+    if (glyph == 4) return retroRows(float4(31.,4.,4.,4.), float3(4.,4.,4.));       // T
+    if (glyph == 5) return retroRows(float4(31.,4.,4.,4.), float3(4.,4.,31.));      // I
+    if (glyph == 6) return retroRows(float4(17.,27.,21.,21.), float3(17.,17.,17.)); // M
+    return retroRows(float4(31.,16.,16.,30.), float3(16.,16.,31.));                // E
+}
+
+int retroGlyphAt(int index) {
+    if (index == 0) return 0;
+    if (index == 1) return 1;
+    if (index == 2) return 2;
+    if (index == 3) return 3;
+    if (index == 4) return 4;
+    if (index == 5) return 5;
+    if (index == 6) return 6;
+    return 7;
+}
+
+float retroWordmark(float2 p) {
+    p -= float2(49., 10.);
+    if (p.x < 0. || p.y < 0. || p.x >= 80. || p.y >= 14.) return 0.;
+    int character = int(floor(p.x / 10.));
+    float2 local = float2(mod(p.x, 10.), p.y);
+    int row = int(floor(local.y * .5));
+    local.x -= float(6 - row) * .12;
+    int column = int(floor(local.x * .65));
+    if (column < 0 || column >= 5 || row < 0 || row >= 7) return 0.;
+    float2 packedRows = retroGlyph(retroGlyphAt(character));
+    float rows = row < 4 ? packedRows.x : packedRows.y;
+    int localRow = row < 4 ? row : row - 4;
+    float divisor = localRow == 0 ? 1. :
+        (localRow == 1 ? 32. : (localRow == 2 ? 1024. : 32768.));
+    float bits = mod(floor(rows / divisor), 32.);
+    float bitDivisor = column == 0 ? 16. :
+        (column == 1 ? 8. : (column == 2 ? 4. : (column == 3 ? 2. : 1.)));
+    return mod(floor(bits / bitDivisor), 2.);
+}
+
+float3 paintDeckMark(float3 color, float2 p, float pixel) {
+    float badge = coverage(abs(roundedBox(p, float2(27., 19.),
+        float2(17., 11.), 3.)) - .75, pixel);
+    color = mix(color, float3(.76, .52, .27), badge);
+    float leftReel = coverage(abs(length(p - float2(21., 17.)) - 3.2) - .65, pixel);
+    float rightReel = coverage(abs(length(p - float2(33., 17.)) - 3.2) - .65, pixel);
+    color = mix(color, float3(.78, .74, .66), max(leftReel, rightReel));
+    float tape = coverage(segmentDistance(p, float2(21., 20.),
+        float2(33., 20.)) - .55, pixel);
+    float head = coverage(segmentDistance(p, float2(25., 24.),
+        float2(29., 24.)) - 1.1, pixel);
+    return mix(color, float3(.54, .50, .43), max(tape, head));
+}
+
+float3 paintReel(float3 color, float2 p, float pixel) {
+    float upper = 1. - step(DIVIDER_Y, p.y);
+    float2 center = float2(224., 77.);
+    float radius = length(p - center);
+    float plate = coverage(radius - 113., pixel) * upper;
+    float inner = coverage(radius - 93., pixel) * upper;
+    float oxide = coverage(abs(radius - 105.) - 8., pixel) * upper;
+    color = mix(color, float3(.18, .135, .105), plate);
+    color = mix(color, float3(.48, .46, .41), inner);
+    color = mix(color, float3(.095, .075, .062), oxide);
+    color = mix(color, float3(.73, .69, .61),
+        coverage(abs(radius - 93.) - 1.2, pixel) * upper);
+    color = mix(color, float3(.76, .52, .27),
+        coverage(abs(radius - 113.) - 1.1, pixel) * upper);
+
+    float rotation = audioMedium.x * 2. * PI;
+    for (int index = 0; index < 3; index++) {
+        float angle = rotation + float(index) * 2. * PI / 3.;
+        float2 direction = float2(cos(angle), sin(angle));
+        float2 holeCenter = center + direction * 56.;
+        float hole = coverage(capsule(p, holeCenter, angle, 17., 9.) , pixel) * upper;
+        color = mix(color, float3(.075, .068, .062), hole);
+        float spoke = coverage(segmentDistance(p, center + direction * 18.,
+            center + direction * 36.) - 3.2, pixel) * upper;
+        color = mix(color, float3(.61, .58, .52), spoke * (1. - hole));
+    }
+    color = mix(color, float3(.10, .09, .08),
+        coverage(length(p - center) - 15., pixel) * upper);
+    color = mix(color, float3(.77, .72, .63),
+        coverage(length(p - center) - 9., pixel) * upper);
+    color = mix(color, float3(.23, .20, .17),
+        coverage(length(p - center) - 3.5, pixel) * upper);
+    return color;
+}
+
+float3 paintDial(float3 color, float2 p, float2 center, float radius,
+                 float value, bool bipolar, int ticks, float pixel) {
+    float2 q = p - center;
+    float distance = length(q);
+    float angle = atan(q.x, -q.y);
+    float sweep = mix(-2.35, 2.35, clamp(value, 0., 1.));
+    float rail = coverage(abs(distance - radius) - 1.15, pixel) * step(abs(angle), 2.35);
+    float active = step(-2.35, angle) * step(angle, sweep);
+    if (bipolar) {
+        active = step(min(0., sweep), angle) * step(angle, max(0., sweep));
+        active *= step(.002, abs(sweep));
+    }
+    color = mix(color, float3(.24, .22, .20), rail);
+    color = mix(color, float3(.82, .43, .19), rail * active);
+    for (int index = 0; index < 11; index++) {
+        if (index < ticks) {
+            float tickAngle = mix(-2.35, 2.35, float(index) / float(ticks - 1));
+            float2 direction = float2(sin(tickAngle), -cos(tickAngle));
+            float tick = coverage(segmentDistance(p, center + direction * (radius + 4.),
+                center + direction * (radius + (index == 0 || index == ticks - 1 ? 8. : 6.))) - .45, pixel);
+            color = mix(color, float3(.55, .52, .47), tick);
+        }
+    }
+    color = mix(color, float3(.07, .065, .06), coverage(distance - radius + 4., pixel));
+    float face = coverage(distance - radius + 7., pixel);
+    float light = clamp((q.y + radius) / (2. * radius), 0., 1.);
+    color = mix(color, mix(float3(.36, .35, .33), float3(.17, .16, .15), light), face);
+    color = mix(color, float3(.64, .61, .56),
+        coverage(abs(distance - radius + 6.) - .7, pixel));
+    float2 direction = float2(sin(sweep), -cos(sweep));
+    float pointer = coverage(segmentDistance(p, center + direction * (radius - 16.),
+        center + direction * (radius - 8.)) - 1.15, pixel);
+    return mix(color, float3(.92, .88, .79), pointer);
+}
+
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord / iResolution.xy * DESIGN_SIZE;
+    float pixel = max(DESIGN_SIZE.x / iResolution.x, DESIGN_SIZE.y / iResolution.y);
+    float3 background = float3(.075, .07, .065);
+    float3 color = background;
+    color = mix(color, float3(.105, .095, .085),
+        coverage(roundedBox(p, float2(224., 106.), float2(219., 101.), 7.), pixel));
+    color = paintReel(color, p, pixel);
+    color = paintDeckMark(color, p, pixel);
+    color = mix(color, float3(.84, .79, .68), retroWordmark(p));
+    color = mix(color, float3(.76, .52, .27),
+        coverage(segmentDistance(p, float2(49., 28.), float2(128., 28.)) - .55, pixel));
+    color = mix(color, float3(.68, .62, .53),
+        coverage(abs(p.y - DIVIDER_Y) - .65, pixel));
+    color = mix(color, float3(.82, .43, .19),
+        coverage(length(p - float2(423., 18.)) - 3.2, pixel) * step(.5, audioMedium.y));
+    color = mix(color, float3(.23, .39, .34),
+        coverage(length(p - float2(411., 18.)) - 3.2, pixel) * step(.5, audioMedium.z));
+
+    color = paintDial(color, p, PITCH_CENTER, PITCH_RADIUS, audioLow.x, true, 5, pixel);
+    color = paintDial(color, p, BARS_CENTER, BARS_RADIUS, audioLow.y, false, 5, pixel);
+    color = paintDial(color, p, MIX_CENTER, MIX_RADIUS, audioLow.w, false, 11, pixel);
+    color = paintDial(color, p, FADE_CENTER, FADE_RADIUS, audioLow.z, false, 6, pixel);
+
+    return half4(color, 1.);
+}

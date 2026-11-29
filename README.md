@@ -201,6 +201,13 @@ The original device builds passed offline checks with Bitwig Studio **6.1.3** on
 
 The current **Chord Arp** is revision 4. Its loop endpoints use a different saved-value type from revision 1. A project saved with revision 1 failed to reopen with revision 4. For a project saved with revision 1, use its matching file from your backup or this repository's first commit. Keep a copy of the files used by your saved projects outside the scanned folders, and relaunch Bitwig through Patchbay after replacing a file.
 
+## Development
+
+The source workspaces include the DSP, panel definitions and manifests for
+the published devices, modulators and Grid modules. The
+[developer documentation](docs/README.md) covers builds, offline validation
+and Patchbay release checks.
+
 ## Build your own Bitwig device
 
 [Bitwig Device Blueprints](https://github.com/polarity/bitwig-devices-blueprint) includes a working example and a guide to building a native Bitwig device. Point your coding agent at the blueprint repository's `AGENTS.md` to give it the build workflow and starting point for your own device.

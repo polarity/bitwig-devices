@@ -1,0 +1,534 @@
+component AudioBuffer
+{
+   audio_inport f32<2>[4] input;
+   audio_inport f32<2>[4] record_gate;
+   audio_inport f32<2>[4] play_gate;
+   audio_inport f32<2>[4] rate;
+   audio_inport f32<2>[4] phase = -16777216.0;
+   audio_inport f32 loop_start;
+   audio_inport f32 loop_end;
+   value_inport bool loop_enabled = false;
+   value_inport bool phase_pitch_lock = false;
+   value_inport bool capture_cycle_enabled = false;
+   audio_outport f32<2>[4] output;
+   audio_outport f32<2>[4] display_packet;
+
+   const i32 GRID_RATE = 4 * EC.samplerate;
+   const i32 MAX_FRAMES = 30 * GRID_RATE;
+   const i32 MAX_PHASE_STEP = 256;
+   const i32 PHASE_ROOT_SHIFT = 25;
+   const i32 PHASE_MASK_COUNT = 5 + ((MAX_FRAMES - 1) >> 5) + ((MAX_FRAMES - 1) >> 10)
+                                + ((MAX_FRAMES - 1) >> 15) + ((MAX_FRAMES - 1) >> 20)
+                                + ((MAX_FRAMES - 1) >> PHASE_ROOT_SHIFT);
+   const f32 FADE_STEP = 1.0 / (0.003 * GRID_RATE);
+   const f32 UNPATCHED_PHASE = -16777216.0;
+   const i32 DISPLAY_INTERVAL = EC.samplerate / 30;
+   const f32 SHAPE_SLEW = 4.0 / EC.samplerate;
+   const f64 PATTERN_TURN_STEP = 1.0 / (18.0 * GRID_RATE);
+   const i32 STATE_READY = 0x41754266;
+   const i32 CYCLE_OFF = 0;
+   const i32 CYCLE_ARMED = 1;
+   const i32 CYCLE_WRITING = 2;
+   const i32 CYCLE_DONE = 3;
+
+   mono i32 runtime_magic = 0;
+   mono i32 valid_frames = 0;
+   mono bool writer_claimed = false;
+   mono bool wait_for_record_low = false;
+   mono bool record_high = false;
+   mono bool phase_take = false;
+   mono bool cycle_take = false;
+   mono i32 cycle_state = 0;
+   mono f32 previous_phase = -16777216.0;
+   mono i32 record_position = -1;
+   mono i32 record_first = 0;
+   mono i32 record_end = 0;
+   mono i32 record_span = 0;
+   mono i32 phase_write_word = -1;
+   mono i32 phase_root = 0;
+   mono f32<2> previous_record_sample;
+   mono u32 take_generation = 0;
+   bool owns_writer = false;
+   u32 seen_generation = 0;
+   bool play_high = false;
+   bool play_armed = false;
+   bool finished = false;
+   f64 head = 0.0;
+   f32 attack = 0.0;
+   f32 release = 0.0;
+   f32<2> last_output;
+   i32 display_countdown = 0;
+   f32<4> display_cache = 0.0;
+   f32<4> shape_target = 0.0;
+   f32<4> shape = 0.0;
+   f64 pattern_turn = 0.0;
+
+   // A frame is read only after it has been written by the current take.
+   mono f32<2>[MAX_FRAMES] samples;
+   // Each occupied parent bit guarantees its child word was initialized.
+   mono i32[PHASE_MASK_COUNT] phase_masks;
+
+   f32 bounded(f32 value, f32 maximum)
+   {
+      if (!(value >= 0.0))
+         return 0.0;
+      return fmin(value, maximum);
+   }
+
+   i32 region_first(f32 start, i32 length)
+   {
+      i32 first = cast(cast(bounded(start, 1.0), f64) * cast(length, f64), i32);
+      return first < length ? first : length - 1;
+   }
+
+   i32 region_end(f32 end, i32 first, i32 length)
+   {
+      i32 after = cast(cast(bounded(end, 1.0), f64) * cast(length, f64), i32);
+      return after > first ? after : first + 1;
+   }
+
+   f64 phase_position(f32 value, i32 first, i32 span)
+   {
+      return cast(first, f64) + cast(bounded(value, 1.0), f64) * cast(span - 1, f64);
+   }
+
+   void write_phase_frame(i32 index, f32<2> sample)
+   {
+      i32 leaf = index >> 5;
+      if (leaf != phase_write_word)
+      {
+         i32 mask = 1 << (index >> PHASE_ROOT_SHIFT);
+         bool present = (phase_root & mask) != 0;
+         i32 offset = PHASE_MASK_COUNT;
+         phase_root = phase_root | mask;
+         for (i32 level = 0; level < 4; level++)
+         {
+            i32 shift = PHASE_ROOT_SHIFT - level * 5;
+            offset -= ((MAX_FRAMES - 1) >> shift) + 1;
+            i32 word = offset + (index >> shift);
+            i32 bits = present ? phase_masks[word] : 0;
+            mask = 1 << ((index >> (shift - 5)) & 31);
+            present = (bits & mask) != 0;
+            if (!present)
+               phase_masks[word] = bits | mask;
+         }
+         if (!present)
+            phase_masks[leaf] = 0;
+         phase_write_word = leaf;
+      }
+      samples[index] = sample;
+      phase_masks[leaf] = phase_masks[leaf] | (1 << (index & 31));
+   }
+
+   bool phase_frame_written(i32 index)
+   {
+      i32 bits = phase_root;
+      i32 offset = PHASE_MASK_COUNT;
+      for (i32 level = 0; level < 5; level++)
+      {
+         i32 shift = PHASE_ROOT_SHIFT - level * 5;
+         if ((bits & (1 << ((index >> shift) & 31))) == 0)
+            return false;
+         offset -= ((MAX_FRAMES - 1) >> shift) + 1;
+         bits = phase_masks[offset + (index >> shift)];
+      }
+      return (bits & (1 << (index & 31))) != 0;
+   }
+
+   f32<2> read_frame(i32 index)
+   {
+      if (phase_take && !phase_frame_written(index))
+         return 0.0;
+      return samples[index];
+   }
+
+   f32<2> interpolate(i32 first, i32 next, f32 fraction)
+   {
+      if (phase_take)
+      {
+         bool first_written = phase_frame_written(first);
+         bool next_written = phase_frame_written(next);
+         if (!first_written || !next_written)
+         {
+            // A stationary Phase replays the exact cell chosen when writing.
+            if (fraction < 0.5 && first_written)
+               return samples[first];
+            if (fraction >= 0.5 && next_written)
+               return samples[next];
+            return 0.0;
+         }
+      }
+      f32<2> sample = samples[first];
+      return sample + (samples[next] - sample) * fraction;
+   }
+
+   void capture_phase(f32 phase_value, f32 start, f32 end, f32<2> sample)
+   {
+      i32 first = region_first(start, MAX_FRAMES);
+      i32 after = region_end(end, first, MAX_FRAMES);
+      i32 span = after - first;
+      if (valid_frames == 0)
+         record_span = span;
+      i32 index = cast(phase_position(phase_value, first, span) + 0.5, i32);
+      if (record_position >= 0 && record_first == first && record_end == after)
+      {
+         // Fill between neighboring phase samples. Short wraps cross the
+         // region boundary, while large seeks leave unvisited frames silent.
+         i32 distance = index - record_position;
+         if (distance > span / 2)
+            distance -= span;
+         else if (distance < -(span / 2))
+            distance += span;
+         i32 steps = distance >= 0 ? distance : -distance;
+         if (steps > 1 && steps <= MAX_PHASE_STEP)
+         {
+            i32 direction = distance > 0 ? 1 : -1;
+            i32 position = record_position;
+            f32 scale = 1.0 / cast(steps, f32);
+            f32<2> difference = sample - previous_record_sample;
+            for (i32 step = 1; step < steps; step++)
+            {
+               position += direction;
+               if (position == after)
+                  position = first;
+               else if (position < first)
+                  position = after - 1;
+               write_phase_frame(position, previous_record_sample + difference * (cast(step, f32) * scale));
+            }
+         }
+      }
+      write_phase_frame(index, sample);
+      previous_record_sample = sample;
+      record_position = index;
+      record_first = first;
+      record_end = after;
+      valid_frames = MAX_FRAMES;
+   }
+
+   f32 display_peak(i32 bin, i32 display_frames, i32 captured_frames)
+   {
+      f32 peak = 0.0;
+      for (i32 tap = 0; tap < 12; tap++)
+      {
+         i32 position = bin * 12 + tap;
+         i32 index = cast((cast(position, f64) + 0.5) * cast(display_frames, f64) / 192.0, i32);
+         if (index >= captured_frames)
+            break;
+         f32<2> sample = read_frame(index);
+         f32 left = fmax(sample[0], -sample[0]);
+         f32 right = fmax(sample[1], -sample[1]);
+         peak = fmax(peak, fmax(left, right));
+      }
+      return bounded(peak, 1.0);
+   }
+
+   void capture_cycle(bool wrapped, bool phase_present, f32<2> sample)
+   {
+      if (cycle_state == CYCLE_ARMED && wrapped)
+      {
+         valid_frames = 0;
+         phase_take = false;
+         cycle_take = true;
+         cycle_state = CYCLE_WRITING;
+      }
+      else if (cycle_state == CYCLE_WRITING)
+      {
+         if (wrapped)
+            cycle_state = CYCLE_DONE;
+         else if (!phase_present || valid_frames >= MAX_FRAMES)
+         {
+            valid_frames = 0;
+            cycle_state = CYCLE_DONE;
+         }
+      }
+      if (cycle_state == CYCLE_WRITING)
+      {
+         samples[valid_frames] = sample;
+         valid_frames += 1;
+      }
+   }
+
+   void record_frame(bool gate, f32 phase_value, f32<2> sample, bool capture_cycle_enabled,
+                     f32 loop_start, f32 loop_end)
+   {
+      if (!gate)
+         wait_for_record_low = false;
+      bool recording = gate && !wait_for_record_low;
+      bool start_record = recording && !record_high;
+      bool external_phase = phase_value != UNPATCHED_PHASE;
+      f32 wrapped_phase = external_phase ? bounded(phase_value, 1.0) : UNPATCHED_PHASE;
+      f32 phase_step = wrapped_phase - previous_phase;
+      bool wrapped = external_phase && previous_phase != UNPATCHED_PHASE &&
+                     (phase_step < -0.5 || phase_step > 0.5);
+      previous_phase = wrapped_phase;
+      record_high = recording;
+
+      if (start_record)
+      {
+         take_generation += 1;
+         cycle_state = capture_cycle_enabled ? CYCLE_ARMED : CYCLE_OFF;
+         if (cycle_state == CYCLE_OFF)
+         {
+            valid_frames = 0;
+            phase_take = external_phase;
+            cycle_take = false;
+            record_position = -1;
+            phase_write_word = -1;
+            phase_root = 0;
+         }
+      }
+      else if (!recording)
+      {
+         if (cycle_state == CYCLE_WRITING && !wrapped)
+            valid_frames = 0;
+         cycle_state = CYCLE_OFF;
+      }
+
+      if (recording)
+      {
+         if (cycle_state != CYCLE_OFF)
+            capture_cycle(wrapped, external_phase, sample);
+         else if (phase_take)
+         {
+            if (external_phase)
+               capture_phase(phase_value, loop_start, loop_end, sample);
+            else
+               record_position = -1;
+         }
+         else if (valid_frames < MAX_FRAMES)
+         {
+            samples[valid_frames] = sample;
+            valid_frames += 1;
+         }
+      }
+   }
+
+   stop
+   {
+      if (owns_writer)
+      {
+         // A replacement voice must see a new Record edge after an interrupted take.
+         wait_for_record_low = wait_for_record_low || record_high;
+         if (cycle_state == CYCLE_WRITING)
+            valid_frames = 0;
+         record_high = false;
+         cycle_state = CYCLE_OFF;
+         previous_phase = UNPATCHED_PHASE;
+         owns_writer = false;
+         writer_claimed = false;
+      }
+   }
+
+   process
+   {
+      f32<2>[4] block;
+      if (runtime_magic != STATE_READY || valid_frames < 0 || valid_frames > MAX_FRAMES)
+      {
+         runtime_magic = STATE_READY;
+         valid_frames = 0;
+         writer_claimed = false;
+         wait_for_record_low = false;
+         owns_writer = false;
+         record_high = false;
+         phase_take = false;
+         cycle_take = false;
+         cycle_state = CYCLE_OFF;
+         previous_phase = UNPATCHED_PHASE;
+         record_position = -1;
+         record_span = 0;
+         phase_write_word = -1;
+         phase_root = 0;
+         take_generation = 0;
+         play_high = false;
+         play_armed = false;
+         finished = false;
+         head = -1.0;
+         attack = 0.0;
+         release = 0.0;
+         display_countdown = 0;
+         display_cache = 0.0;
+         shape_target = 0.0;
+         shape = 0.0;
+         pattern_turn = 0.0;
+      }
+      if (!writer_claimed)
+      {
+         writer_claimed = true;
+         owns_writer = true;
+      }
+
+      // Each native Grid port carries four chronological stereo frames.
+      for (i32 i = 0; i < 4; i++)
+      {
+         if (owns_writer)
+            record_frame(record_gate[i][0] > 0.5, phase[i][0], input[i], capture_cycle_enabled,
+                         loop_start, loop_end);
+
+         bool playing = play_gate[i][0] > 0.5;
+         bool start_play = playing && !play_high;
+         f32 phase_value = phase[i][0];
+         bool external_phase = phase_value != UNPATCHED_PHASE;
+         f32 wrapped_phase = external_phase ? bounded(phase_value, 1.0) : UNPATCHED_PHASE;
+         play_high = playing;
+
+         if (seen_generation != take_generation)
+         {
+            seen_generation = take_generation;
+            play_armed = false;
+         }
+
+         if (record_high)
+            play_armed = false;
+         else if (start_play && valid_frames > 0)
+         {
+            play_armed = true;
+            finished = false;
+            head = -1.0;
+            attack = 0.0;
+         }
+         else if (!playing)
+            play_armed = false;
+
+         f32<2> rendered = 0.0;
+         f32 speed = bounded(rate[i][0], 4.0);
+         if (valid_frames > 0 && play_armed && (external_phase || (!finished && speed > 0.0)))
+         {
+            pattern_turn += cast(speed, f64) * PATTERN_TURN_STEP;
+            if (pattern_turn >= 1.0)
+               pattern_turn -= 1.0;
+
+            i32 first = region_first(loop_start, valid_frames);
+            i32 end = region_end(loop_end, first, valid_frames);
+            i32 span = end - first;
+            f64 first_frame = cast(first, f64);
+            f64 end_frame = cast(end, f64);
+            i32 reference_span = phase_take ? record_span : valid_frames;
+            bool compensate = phase_pitch_lock && span > 1 && reference_span != span;
+            bool phase_wrap = external_phase && (cycle_take || compensate);
+
+            if (phase_wrap)
+            {
+               // Advance over the original take's distance per input cycle.
+               f64 distance = cast(wrapped_phase, f64) * cast(compensate ? reference_span : span, f64);
+               f64 width = cast(span, f64);
+               head = first_frame + (distance - width * floor(distance / width));
+            }
+            else if (external_phase)
+               head = phase_position(phase_value, first, span);
+            else if (head < first_frame || head >= end_frame)
+               head = first_frame;
+
+            i32 index = cast(head, i32);
+            i32 next = index + 1;
+            if (next == end)
+               next = phase_wrap || (loop_enabled && !external_phase) ? first : index;
+            f32 fraction = cast(head - cast(index, f64), f32);
+            f32<2> sample = interpolate(index, next, fraction);
+            f32 window = 1.0;
+
+            if (!external_phase)
+            {
+               // Keep the wrap period exact by fading at the boundary in place.
+               if (span >= 8)
+               {
+                  f32 fade_frames = fmin(cast(span, f32) * 0.25, speed / FADE_STEP);
+                  window = fmin(1.0, cast(end_frame - head, f32) / fade_frames);
+                  if (loop_enabled)
+                     window = fmin(window, cast(head - first_frame, f32) / fade_frames);
+               }
+               head += cast(speed, f64);
+               if (head >= end_frame)
+               {
+                  if (loop_enabled)
+                  {
+                     f64 width = cast(span, f64);
+                     head -= width * floor((head - first_frame) / width);
+                  }
+                  else
+                     finished = true;
+               }
+            }
+
+            attack = fmin(1.0, attack + FADE_STEP);
+            last_output = sample * (attack * window);
+            rendered = last_output;
+            release = 1.0;
+         }
+         else
+         {
+            attack = 0.0;
+            if (release > 0.0)
+            {
+               release = fmax(0.0, release - FADE_STEP);
+               rendered = last_output * release;
+            }
+         }
+         block[i] = rendered;
+      }
+      output = block;
+
+      {
+         display_countdown -= 1;
+         if (display_countdown <= 0)
+         {
+            display_countdown = DISPLAY_INTERVAL;
+            display_cache = 0.0;
+            shape_target = 0.0;
+            if (valid_frames > 0)
+            {
+               bool writing = record_high && (cycle_state == CYCLE_OFF || cycle_state == CYCLE_WRITING);
+               i32 display_frames = writing ? MAX_FRAMES : valid_frames;
+               // The inset keeps its fixed recording scale. The art follows the take so far.
+               f32<3> sums = 0.0;
+               f32<3> moments = 0.0;
+               f32 maximum = 0.0;
+               for (i32 group = 0; group < 3; group++)
+               {
+                  i32 packed = 0;
+                  i32 place = 1;
+                  i32 count = group == 2 ? 4 : 6;
+                  for (i32 bin = 0; bin < count; bin++)
+                  {
+                     i32 column = group * 6 + bin;
+                     f32 peak = display_peak(column, display_frames, valid_frames);
+                     packed += place * cast(peak * 15.0 + 0.5, i32);
+                     place *= 16;
+                     f32 seed_peak = display_frames == valid_frames ? peak : display_peak(column, valid_frames, valid_frames);
+                     sums[group] += seed_peak;
+                     moments[group] += seed_peak * (cast(bin, f32) - 2.5);
+                     maximum = fmax(maximum, seed_peak);
+                  }
+                  display_cache[group] = cast(packed, f32);
+               }
+               shape_target = <0.91 * sums[0] - 0.68 * sums[1] + 1.62 * sums[2],
+                               0.47 * moments[0] + 0.82 * moments[1] - 0.56 * moments[2],
+                               -0.55 * sums[0] + 0.78 * sums[1] + 0.41 * sums[2], maximum>;
+
+               i32 start_code = cast(bounded(loop_start, 1.0) * 127.0 + 0.5, i32);
+               i32 end_code = cast(bounded(fmax(loop_start, loop_end), 1.0) * 127.0 + 0.5, i32);
+               f32 seconds = cast(valid_frames, f32) / cast(GRID_RATE, f32);
+               i32 duration_code = cast(fmax(1.0, seconds * 10.0 + 0.5), i32);
+               i32 recording_code = writing ? 8388608 : 0;
+               display_cache[3] = cast(start_code + 128 * end_code + 16384 * duration_code + recording_code, f32);
+
+               i32 head_code = 0;
+               if (writing && phase_take && record_position >= 0)
+                  head_code = 1 + cast(cast(record_position, f64) * 254.0 / cast(MAX_FRAMES - 1, f64) + 0.5, i32);
+               else if (writing && !phase_take)
+                  head_code = 1 + cast(cast(valid_frames, f64) * 254.0 / cast(MAX_FRAMES, f64) + 0.5, i32);
+               else if (play_armed && (!finished || phase[3][0] != UNPATCHED_PHASE) && head >= 0.0)
+                  head_code = 1 + cast(bounded(cast(head / cast(valid_frames, f64), f32), 1.0) * 254.0 + 0.5, i32);
+               display_cache[2] += cast(65536 * head_code, f32);
+            }
+         }
+      }
+      shape += (shape_target - shape) * SHAPE_SLEW;
+      f32 angle = cast(pattern_turn * 6.283185307179586, f32);
+      f32<2>[4] packet;
+      packet[0] = <display_cache[0], display_cache[1]>;
+      packet[1] = <display_cache[2], display_cache[3]>;
+      packet[2] = <shape[0] + angle, shape[1] - angle>;
+      packet[3] = <shape[2], shape[3]>;
+      display_packet = packet;
+   }
+}

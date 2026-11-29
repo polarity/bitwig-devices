@@ -1,0 +1,15 @@
+component trigger_counter
+{
+   i32 count = 0;
+   value_outport i32 out = 0;
+
+   event_inport void in
+   {
+      count++;
+      send out count;
+   }
+
+   process
+   {
+   }
+}

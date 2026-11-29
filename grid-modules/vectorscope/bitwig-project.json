@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "projectId": "polarity.vectorscope",
+  "name": "Vectorscope",
+  "surface": "grid-module",
+  "target": {"bitwigVersion": "6.1.7", "platform": "windows-x86_64"},
+  "identity": {
+    "uuid": "6e988a57-2a23-4283-b1a8-39768b391545",
+    "creator": "Polarity",
+    "category": "Display"
+  },
+  "presentation": {
+    "type": "grid-module",
+    "description": "Draws two Grid signals or a stereo pair as a glowing XY trace, with adjustable phosphor decay and a patchable hue input.",
+    "preview": {
+      "path": "presentation/preview.png",
+      "kind": "panel-preview"
+    }
+  },
+  "sources": {
+    "help": "live-help.properties",
+    "nitro": ["input.nitro", "trace.nitro", "blur.nitro"],
+    "sksl": ["vectorscope.sksl", "phosphor.sksl"]
+  },
+  "preflight": {
+    "profile": "source-document",
+    "dspTest": "test_vectorscope.py",
+    "recallSafety": {},
+    "recallSafetyBySource": {
+      "trace.nitro": {
+        "canary": "runtime_magic",
+        "arrays": [
+          {"name": "points", "initialization": "explicit-reset"},
+          {"name": "words", "initialization": "explicit-reset"}
+        ]
+      },
+      "blur.nitro": {
+        "canary": "runtime_magic",
+        "arrays": [
+          {"name": "energy", "initialization": "explicit-reset"},
+          {"name": "chroma", "initialization": "explicit-reset"},
+          {"name": "words", "initialization": "explicit-reset"}
+        ]
+      }
+    }
+  },
+  "adapter": {
+    "type": "external-builder",
+    "argv": ["python", "{workspace}/build.py", "--output", "{output}"]
+  },
+  "output": {
+    "path": "build/windows-6.1.7/Vectorscope.bwmodule",
+    "libraryPath": "My Modules/Vectorscope.bwmodule"
+  }
+}

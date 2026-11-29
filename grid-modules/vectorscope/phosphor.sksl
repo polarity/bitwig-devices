@@ -1,0 +1,103 @@
+uniform float4 audioLow;
+uniform float4 audioMedium;
+uniform float4 audioHigh;
+
+float lane(float4 word, int index) {
+    if (index == 0) return word.x;
+    if (index == 1) return word.y;
+    if (index == 2) return word.z;
+    return word.w;
+}
+
+float wordAt(int index) {
+    if (index < 4) return lane(audioLow, index);
+    if (index < 8) return lane(audioMedium, index - 4);
+    return lane(audioHigh, index - 8);
+}
+
+float inversePlace(int column) {
+    int group = column / 4;
+    float bank = group == 0 ? 1. : (group == 1 ? 1. / 256. : 1. / 65536.);
+    int digit = column - 4 * group;
+    if (digit == 0) return bank;
+    if (digit == 1) return bank / 4.;
+    if (digit == 2) return bank / 16.;
+    return bank / 64.;
+}
+
+float cell(float word, int column) {
+    float shifted = floor(word * inversePlace(column));
+    float code = shifted - 4. * floor(.25 * shifted);
+    return code * (.06 + .056666667 * code);
+}
+
+float3 splineWeights(float offset) {
+    float left = .5 - offset;
+    float right = .5 + offset;
+    return float3(.5 * left * left, .75 - offset * offset, .5 * right * right);
+}
+
+float rowLight(float y, float3 columns, float3 weights) {
+    float word = wordAt(int(y));
+    return dot(weights, float3(cell(word, int(columns.x)), cell(word, int(columns.y)), cell(word, int(columns.z))));
+}
+
+float4 regionColor(float word, float place) {
+    float shifted = floor(word * place);
+    float code = shifted - 64. * floor(shifted / 64.);
+    float blue = floor(code / 16.);
+    float green = floor(code / 4.) - 4. * blue;
+    float red = code - 4. * floor(code / 4.);
+    return float4(float3(red, green, blue) / 3., code > 0. ? 1. : 0.);
+}
+
+float3 historyColor(float2 position) {
+    float word = max(0., abs(audioHigh.w) - 1.);
+    // Color samples sit at the centers of the four phosphor regions.
+    float2 t = clamp((position - 2.5) / float2(6., 5.5), 0., 1.);
+    float4 top = mix(regionColor(word, 1.), regionColor(word, 1. / 64.), t.x);
+    float4 bottom = mix(regionColor(word, 1. / 4096.), regionColor(word, 1. / 262144.), t.x);
+    float4 color = mix(top, bottom, t.y);
+    return color.rgb / max(color.a, .001);
+}
+
+half4 main(float2 fragCoord) {
+    float2 size = max(iResolution.xy, float2(1.));
+    bool stretch = audioHigh.w < 0.;
+    float2 span = stretch ? size : float2(min(size.x, size.y));
+    float2 extent = max(.5 * span - 4., float2(1.));
+    float radius = min(extent.x, extent.y);
+    float2 p = fragCoord - .5 * size;
+    float2 normalized = p / extent;
+    float2 last = float2(11., 10.);
+    float2 at = (normalized * .5 + .5) * last;
+    float2 bounded = clamp(at, float2(0.), last);
+    float normalizedRadius = length(normalized);
+    float ring = 1. - smoothstep(.15, 1., abs(normalizedRadius - 1.) * radius);
+    float inner = 1. - smoothstep(.15, 1., abs(normalizedRadius - .5) * radius);
+    float crosshair = (1. - smoothstep(.1, .85, min(abs(p.x), abs(p.y))))
+                    * (1. - smoothstep(1., 1.05, normalizedRadius));
+    float ticks = (1. - smoothstep(.2, 1., min(abs(p.x), abs(p.y))))
+                * (1. - smoothstep(.02, .065, abs(normalizedRadius - 1.)));
+    float scanlines = .5 + .5 * cos(fragCoord.y * 2.094395);
+    float3 color = float3(.025, .037, .031) + float3(.013, .030, .017)
+                 * max(0., 1. - normalizedRadius) * (.8 + .2 * scanlines);
+    color += float3(.035, .067, .045) * max(ring, max(.53 * crosshair, .48 * inner));
+    color += float3(.053, .091, .061) * ticks;
+
+    if (abs(audioHigh.w) > 1.) {
+        // Reconstruct the blur with three neighboring cells per axis.
+        float2 nearest = floor(bounded + .5);
+        float3 neighbors = float3(-1., 0., 1.);
+        float3 columns = clamp(nearest.x + neighbors, 0., last.x);
+        float3 rows = clamp(nearest.y + neighbors, 0., last.y);
+        float3 xWeights = splineWeights(bounded.x - nearest.x);
+        float3 yWeights = splineWeights(bounded.y - nearest.y);
+        float light = dot(yWeights, float3(rowLight(rows.x, columns, xWeights),
+                                           rowLight(rows.y, columns, xWeights),
+                                           rowLight(rows.z, columns, xWeights)));
+        float level = light * (1. - smoothstep(0., 1.3, length(at - bounded)));
+        color += historyColor(bounded) * level * (.94 + .06 * scanlines);
+    }
+    return half4(half3(min(color, 1.)), 1.);
+}

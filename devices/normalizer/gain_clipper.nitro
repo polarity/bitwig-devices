@@ -1,0 +1,73 @@
+component gain_clipper
+{
+   audio_inport in;
+   audio_inport f32 manual_gain_db;
+   audio_inport f32 auto_gain_db;
+   audio_inport f32 ceiling_dbfs;
+   value_inport bool clip_enabled = true;
+
+   audio_outport out;
+   audio_outport f32 clip_activity;
+
+   f32 current_gain_db = 0;
+   f32 previous_target_db = 0;
+   f32 gain_step_db = 0;
+   i32 ramp_remaining = 0;
+   i32 clip_hold_remaining = 0;
+
+   reset
+   {
+      current_gain_db = 0;
+      previous_target_db = 0;
+      gain_step_db = 0;
+      ramp_remaining = 0;
+      clip_hold_remaining = 0;
+   }
+
+   process
+   {
+      f32 target_db =
+         fmax(-72, fmin(72, manual_gain_db + auto_gain_db));
+      if (fabs(target_db - previous_target_db) > 0.000001)
+      {
+         ramp_remaining = (0.010 * EC.samplerate.f32 + 0.5).i32;
+         if (ramp_remaining < 1)
+            ramp_remaining = 1;
+         gain_step_db = (target_db - current_gain_db) / ramp_remaining.f32;
+         previous_target_db = target_db;
+      }
+      if (ramp_remaining > 0)
+      {
+         current_gain_db += gain_step_db;
+         ramp_remaining--;
+         if (ramp_remaining == 0)
+            current_gain_db = previous_target_db;
+      }
+
+      f32 gain = pow(10.0, current_gain_db / 20.0);
+      f32 ceiling = pow(
+         10.0, fmax(-24, fmin(0, ceiling_dbfs)) / 20.0);
+      f32<> driven = in * gain;
+      bool clipped_now = clip_enabled && (fabs(driven) > ceiling).||;
+
+      if (clip_enabled)
+         out = fmax(-ceiling, fmin(ceiling, driven));
+      else
+         out = driven;
+
+      if (!clip_enabled)
+         clip_hold_remaining = 0;
+      else
+         if (clipped_now)
+         {
+            clip_hold_remaining = (0.500 * EC.samplerate.f32 + 0.5).i32;
+            if (clip_hold_remaining < 1)
+               clip_hold_remaining = 1;
+         }
+         else
+            if (clip_hold_remaining > 0)
+               clip_hold_remaining--;
+
+      clip_activity = clip_hold_remaining > 0 ? 1 : 0;
+   }
+}
