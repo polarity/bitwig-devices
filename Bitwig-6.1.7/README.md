@@ -19,6 +19,7 @@ and registering the matching build.
 | [Prism](Prism.bwdevice) | Note device |
 | [Rivet](Rivet.bwdevice) | Instrument |
 | [SHARD](SHARD.bwdevice) | Audio FX |
+| [Spurlauf](Spurlauf.bwdevice) | Audio FX (Windows x86-64, offline-tested on 6.1.7) |
 | [Sonogram](Sonogram.bwmodule) | Grid module (Windows x86-64, offline-tested on 6.1.7) |
 | [Step Sequencer](Step%20Sequencer.bwdevice) | Note device |
 | [Stutter](Stutter.bwdevice) | Audio FX |

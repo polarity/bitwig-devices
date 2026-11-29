@@ -52,6 +52,7 @@ The device names below link to the uncompressed builds. For Bitwig 6.1.7 and lat
 | [Rivet](Bitwig-6.1.3-6.1.4/Rivet.bwdevice) | Instrument | A monophonic synthesizer with three oscillators, a driven mixer, ladder filter, envelopes, noise and feedback. | [Preview](previews/rivet.png) |
 | [SHARD](Bitwig-6.1.3-6.1.4/SHARD.bwdevice) | Audio FX | Shapes audio with 3 to 63 logarithmically spaced spectral gain bands, from broad tonal changes to detailed sculpting. | [Preview](previews/shard.png) |
 | [Step Sequencer](Bitwig-6.1.3-6.1.4/Step%20Sequencer.bwdevice) | Note generator | A tempo-synced 16-step note sequencer with per-step gate, velocity, pressure and note rows. Place an instrument after it. | [Preview](previews/step-sequencer.png) |
+| [Spurlauf](Bitwig-6.1.7/Spurlauf.bwdevice) | Audio FX | Records up to 16 seconds of stereo input and plays it with four independent tape or grain loop heads. Takes are not saved with projects or presets. | [Preview](previews/spurlauf.png) |
 | [Stutter](Bitwig-6.1.3-6.1.4/Stutter.bwdevice) | Audio FX | Rearranges incoming audio with repeat, reverse, tape stop, scratch, stutter and mute, plus a Dice button for random slice patterns. | [Preview](previews/stutter.png) |
 
 ## Modulators
@@ -162,6 +163,14 @@ Bitwig Studio 6.1.7 for Windows x86-64. Live testing of these revisions is pendi
 ### SHARD
 
 ![SHARD panel showing the spectral gain controls](previews/shard.png)
+
+### Spurlauf
+
+![Spurlauf panel showing the four loop heads and the empty take display](previews/spurlauf.png)
+
+Spurlauf is available for Windows Bitwig **6.1.7** only. Record, then switch to Play to hear four loops of the take.
+The take lives in memory: reopening a project or loading a preset starts with an empty buffer.
+Print the output to an audio track to keep a take. This build passed offline checks; live testing is pending.
 
 ### Step Sequencer
 
