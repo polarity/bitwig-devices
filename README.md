@@ -26,9 +26,10 @@ For manual setup, choose the folder for your Bitwig Studio version. Grid modules
 are packaged alongside devices and modulators in the version folders.
 
 - [Before 6.1.7](Bitwig-6.1.3-6.1.4/README.md): uncompressed Nitro builds for Bitwig 6.1.3 and 6.1.4.
-- [6.1.7 and later](Bitwig-6.1.7/README.md): compressed Nitro builds. Starting with 6.1.7, Bitwig requires compressed Nitro code on Windows, macOS and Linux. Check that Patchbay supports your exact Bitwig version.
+- [6.1.7 through 6.1.9](Bitwig-6.1.7/README.md): compressed Nitro builds. Starting with 6.1.7, Bitwig requires compressed Nitro code on Windows, macOS and Linux. Check that Patchbay supports your exact Bitwig version.
+- [6.1.10](Bitwig-6.1.10/README.md) includes Botanica and a flat-gain correction for SHARD. See the folder for Apple Silicon test results and unverified carryovers.
 
-**Register only one build of each device in Patchbay.** The two builds of a device share the same device ID (UUID). Patchbay scans subfolders recursively, so select the matching version folder directly and remove the old folder from the scan list when switching. Scanning the repository root would pick up both builds.
+**Register only one build of each device in Patchbay.** Different builds of a device share the same device ID (UUID). Patchbay scans subfolders recursively, so select the matching version folder directly and remove the old folder from the scan list when switching. Scanning the repository root would pick up multiple builds.
 
 1. Download a [Patchbay Mod Loader release](https://github.com/shaboogen-dev/Patchbay/releases) that supports your Bitwig version and follow `INSTALL.md` in the ZIP.
 2. Open a file in the matching version folder and choose **Download raw file**. To get the collection, use **Code → Download ZIP** and extract it to a folder of your choice.
@@ -37,10 +38,11 @@ are packaged alongside devices and modulators in the version folders.
 
 ## Devices
 
-The device names below link to the uncompressed builds. For Bitwig 6.1.7 and later, use the [compressed downloads](Bitwig-6.1.7/README.md).
+For compressed downloads, select [6.1.7](Bitwig-6.1.7/README.md) or [6.1.10](Bitwig-6.1.10/README.md). Most links below point to the earliest available build.
 
 | Device | Type | What it does | Panel |
 | --- | --- | --- | --- |
+| [Botanica](Bitwig-6.1.10/Botanica.bwdevice) | Audio FX | Breaks audio into rhythmic fragments with spectral delays, a gate and moving pass or notch masks. | [Preview](previews/botanica.png) |
 | [Chord Arp](Bitwig-6.1.3-6.1.4/Chord%20Arp.bwdevice) | Note FX | Turn held chords into song-synced arpeggios with a 16-step rank matrix, bounded randomization, and velocity scaling. | [Preview](previews/chord-arp.png) |
 | [FILAR](Bitwig-6.1.3-6.1.4/FILAR.bwdevice) | Instrument | An additive synthesizer with 32 editable sine partials, per-partial attack and decay, and 32 generated upper partials. | [Preview](previews/filar.png) |
 | [Halftime](Bitwig-6.1.3-6.1.4/Halftime.bwdevice) | Audio FX | Captures tempo-synced audio loops and changes their tape speed for half-time, pitch-shift and stutter effects. | [Preview](previews/halftime.png) |
